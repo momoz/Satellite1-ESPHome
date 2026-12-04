@@ -3,6 +3,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include <cstring>
+#include <initializer_list>
 
 namespace esphome {
 namespace satellite1_radar {
@@ -117,21 +118,50 @@ void Satellite1Radar::process_detection_() {
   }
 }
 
+// OLSEN: the "Radar Tuner WebUI" switch is created by code generation. It is shown only when a
+// radar is detected, matching the old runtime behaviour. Runs during setup (see can_proceed()).
 void Satellite1Radar::create_common_entities_() {
   const bool radar_present = (this->detected_type_ == RadarType::LD2410 || this->detected_type_ == RadarType::LD2450);
+  switch_::Switch *tuner = this->codegen_entities_.tuner_webui;
 
-  if (radar_present && this->runtime_tuner_switch_ == nullptr) {
-    this->runtime_tuner_switch_.reset(new Satellite1RadarTunerSwitch());
-    this->runtime_tuner_switch_->set_write_callback([this](bool state) {
+  if (radar_present && tuner != nullptr && !this->tuner_callback_attached_) {
+    this->tuner_callback_attached_ = true;
+    tuner->add_on_state_callback([this](bool state) {
       if (state)
         this->start_tuner();
       else
         this->stop_tuner();
     });
-    this->runtime_tuner_switch_->configure_dynamic("Radar Tuner WebUI", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                   this->icon_meta_.tune_vertical);
-    App.register_switch(this->runtime_tuner_switch_.get());
-    this->runtime_tuner_switch_->publish_state(false);
+    tuner->publish_state(false);
+  }
+  if (tuner != nullptr)
+    tuner->set_internal(!radar_present);
+}
+
+// OLSEN: hide entities that belong to the other radar model (or all of them when no radar is found).
+void Satellite1Radar::hide_entities_for_other_model_() {
+  const RadarCodegenEntities &e = this->codegen_entities_;
+  const bool ld2410 = this->detected_type_ == RadarType::LD2410;
+  const bool ld2450 = this->detected_type_ == RadarType::LD2450;
+  const bool any = ld2410 || ld2450;
+
+  for (EntityBase *x : std::initializer_list<EntityBase *>{e.presence, e.radar_firmware, e.target_state, e.factory_reset,
+                                                          e.restart}) {
+    if (x != nullptr)
+      x->set_internal(!any);
+  }
+  for (EntityBase *x : std::initializer_list<EntityBase *>{e.moving_distance, e.still_distance, e.moving_energy,
+                                                          e.still_energy, e.detection_distance, e.illuminance,
+                                                          e.update_sensors}) {
+    if (x != nullptr)
+      x->set_internal(!ld2410);
+  }
+  if (!ld2450) {
+    for (EntityBase *x : std::initializer_list<EntityBase *>{e.targets_total, e.targets_still, e.targets_moving,
+                                                            e.zone_state[0], e.zone_state[1], e.zone_state[2]}) {
+      if (x != nullptr)
+        x->set_internal(true);
+    }
   }
 }
 
@@ -140,6 +170,7 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
   this->detection_complete_ = true;
 
   this->create_common_entities_();
+  this->hide_entities_for_other_model_();  // OLSEN
 
   if (radar_type_text_sensor_ != nullptr) {
     switch (type) {
@@ -167,6 +198,7 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
     ld2410_->set_device_class_indices(this->device_class_meta_);
     ld2410_->set_unit_indices(this->unit_meta_);
     ld2410_->set_icon_indices(this->icon_meta_);
+    ld2410_->set_codegen_entities(this->codegen_entities_);  // OLSEN
     ld2410_->create_and_register_entities();
     ld2410_->setup();
   } else if (type == RadarType::LD2450) {
@@ -175,6 +207,7 @@ void Satellite1Radar::finalize_detection_(RadarType type) {
     ld2450_->set_device_class_indices(this->device_class_meta_);
     ld2450_->set_unit_indices(this->unit_meta_);
     ld2450_->set_icon_indices(this->icon_meta_);
+    ld2450_->set_codegen_entities(this->codegen_entities_);  // OLSEN
     ld2450_->setup();
     ld2450_->create_and_register_entities();
   }

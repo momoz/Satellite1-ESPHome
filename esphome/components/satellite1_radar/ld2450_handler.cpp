@@ -39,98 +39,49 @@ void LD2450Handler::setup() {
   reboot_required_ = false;
 }
 
+// OLSEN: ESPHome 2026.12 rejects App.register_*() at run time ("Entities are created by code
+// generation"). The entities are now declared by satellite1_radar/__init__.py with the same names
+// and bound here. Entities that the runtime code only created for some configurations (target
+// counts when multi-target is enabled, a zone when that zone has a polygon) are hidden from
+// Home Assistant with set_internal(true). Detection finishes inside setup() (can_proceed() holds
+// setup until detection completes), so this runs before setup is complete, as set_internal() requires.
 void LD2450Handler::create_and_register_entities() {
-  if (this->presence_sensor == nullptr) {
-    this->runtime_presence_binary_sensor_.reset(new Satellite1RadarDynamicBinarySensor());
-    this->runtime_presence_binary_sensor_->configure_dynamic("Room Presence", ENTITY_CATEGORY_NONE, false,
-                                                             this->device_class_meta_.occupancy);
-    App.register_binary_sensor(this->runtime_presence_binary_sensor_.get());
-    this->presence_sensor = this->runtime_presence_binary_sensor_.get();
+  const RadarCodegenEntities &e = this->codegen_entities_;
+  if (this->presence_sensor == nullptr)
+    this->presence_sensor = e.presence;
+  if (this->version_text_sensor == nullptr)
+    this->version_text_sensor = e.radar_firmware;
+  if (this->target_state_text_sensor == nullptr)
+    this->target_state_text_sensor = e.target_state;
+
+  const bool multi_target = config_.multi_target_enabled;
+  if (multi_target) {
+    if (this->target_count == nullptr)
+      this->target_count = e.targets_total;
+    if (this->still_target_count == nullptr)
+      this->still_target_count = e.targets_still;
+    if (this->moving_target_count == nullptr)
+      this->moving_target_count = e.targets_moving;
   }
-
-  if (this->version_text_sensor == nullptr) {
-    this->runtime_radar_firmware_text_sensor_.reset(new Satellite1RadarDynamicTextSensor());
-    this->runtime_radar_firmware_text_sensor_->configure_dynamic("Radar Firmware", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                                 this->icon_meta_.chip);
-    App.register_text_sensor(this->runtime_radar_firmware_text_sensor_.get());
-    this->version_text_sensor = this->runtime_radar_firmware_text_sensor_.get();
-  }
-
-  if (this->target_state_text_sensor == nullptr) {
-    this->runtime_target_state_text_sensor_.reset(new Satellite1RadarDynamicTextSensor());
-    this->runtime_target_state_text_sensor_->configure_dynamic("Radar Target", ENTITY_CATEGORY_NONE, false,
-                                                               this->icon_meta_.motion_sensor);
-    App.register_text_sensor(this->runtime_target_state_text_sensor_.get());
-    this->target_state_text_sensor = this->runtime_target_state_text_sensor_.get();
-  }
-
-  if (config_.multi_target_enabled) {
-    if (this->target_count == nullptr) {
-      this->runtime_target_count_sensor_.reset(new Satellite1RadarDynamicSensor());
-      this->runtime_target_count_sensor_->configure_dynamic("Radar Targets Total", ENTITY_CATEGORY_NONE, false, 0, 0,
-                                                            this->icon_meta_.account_multiple, true,
-                                                            sensor::STATE_CLASS_MEASUREMENT, 0);
-      App.register_sensor(this->runtime_target_count_sensor_.get());
-      this->target_count = this->runtime_target_count_sensor_.get();
-    }
-
-    if (this->still_target_count == nullptr) {
-      this->runtime_still_target_count_sensor_.reset(new Satellite1RadarDynamicSensor());
-      this->runtime_still_target_count_sensor_->configure_dynamic("Radar Targets Still", ENTITY_CATEGORY_NONE, false, 0,
-                                                                  0, this->icon_meta_.account, true,
-                                                                  sensor::STATE_CLASS_MEASUREMENT, 0);
-      App.register_sensor(this->runtime_still_target_count_sensor_.get());
-      this->still_target_count = this->runtime_still_target_count_sensor_.get();
-    }
-
-    if (this->moving_target_count == nullptr) {
-      this->runtime_moving_target_count_sensor_.reset(new Satellite1RadarDynamicSensor());
-      this->runtime_moving_target_count_sensor_->configure_dynamic("Radar Targets Moving", ENTITY_CATEGORY_NONE, false,
-                                                                   0, 0, this->icon_meta_.account_arrow_right, true,
-                                                                   sensor::STATE_CLASS_MEASUREMENT, 0);
-      App.register_sensor(this->runtime_moving_target_count_sensor_.get());
-      this->moving_target_count = this->runtime_moving_target_count_sensor_.get();
-    }
+  for (sensor::Sensor *s : {e.targets_total, e.targets_still, e.targets_moving}) {
+    if (s != nullptr)
+      s->set_internal(!multi_target);
   }
 
   for (size_t i = 0; i < NUM_ZONES; i++) {
-    if (this->config_.zones[i].points_count < 3)
-      continue;
-    if (this->zone_state[i] != nullptr)
-      continue;
-    this->runtime_zone_state_text_sensor_[i].reset(new Satellite1RadarDynamicTextSensor());
-    switch (i) {
-      case 0:
-        this->runtime_zone_state_text_sensor_[i]->configure_dynamic("Radar Zone 1", ENTITY_CATEGORY_NONE, false,
-                                                                    this->icon_meta_.motion_sensor);
-        break;
-      case 1:
-        this->runtime_zone_state_text_sensor_[i]->configure_dynamic("Radar Zone 2", ENTITY_CATEGORY_NONE, false,
-                                                                    this->icon_meta_.motion_sensor);
-        break;
-      default:
-        this->runtime_zone_state_text_sensor_[i]->configure_dynamic("Radar Zone 3", ENTITY_CATEGORY_NONE, false,
-                                                                    this->icon_meta_.motion_sensor);
-        break;
-    }
-    App.register_text_sensor(this->runtime_zone_state_text_sensor_[i].get());
-    this->zone_state[i] = this->runtime_zone_state_text_sensor_[i].get();
+    const bool zone_defined = this->config_.zones[i].points_count >= 3;
+    if (zone_defined && this->zone_state[i] == nullptr)
+      this->zone_state[i] = e.zone_state[i];
+    if (e.zone_state[i] != nullptr)
+      e.zone_state[i]->set_internal(!zone_defined);
   }
 
-  if (this->runtime_factory_reset_button_ == nullptr) {
-    this->runtime_factory_reset_button_.reset(new Satellite1RadarButton());
-    this->runtime_factory_reset_button_->configure_dynamic("Radar Factory Reset", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                           this->icon_meta_.factory);
-    this->runtime_factory_reset_button_->add_on_press_callback([this]() { this->factory_reset(); });
-    App.register_button(this->runtime_factory_reset_button_.get());
-  }
-
-  if (this->runtime_restart_button_ == nullptr) {
-    this->runtime_restart_button_.reset(new Satellite1RadarButton());
-    this->runtime_restart_button_->configure_dynamic("Radar Restart", ENTITY_CATEGORY_DIAGNOSTIC, false,
-                                                     this->icon_meta_.restart);
-    this->runtime_restart_button_->add_on_press_callback([this]() { this->restart(); });
-    App.register_button(this->runtime_restart_button_.get());
+  if (!this->button_callbacks_attached_) {
+    this->button_callbacks_attached_ = true;
+    if (e.factory_reset != nullptr)
+      e.factory_reset->add_on_press_callback([this]() { this->factory_reset(); });
+    if (e.restart != nullptr)
+      e.restart->add_on_press_callback([this]() { this->restart(); });
   }
 }
 
