@@ -181,6 +181,7 @@ class OlsenWakeCapture : public Component {
 
   httpd_handle_t server_{nullptr};
   bool web_started_{false};
+  uint32_t last_web_try_ms_{0};
   TaskHandle_t upload_task_{nullptr};
 
   switch_::Switch *training_switch_{nullptr};
