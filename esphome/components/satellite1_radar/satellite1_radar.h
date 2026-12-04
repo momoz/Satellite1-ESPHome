@@ -40,6 +40,30 @@ class Satellite1Radar : public Component, public uart::UARTDevice {
   bool is_detection_complete() const { return detection_complete_; }
   void set_radar_type_text_sensor(text_sensor::TextSensor *sensor) { this->radar_type_text_sensor_ = sensor; }
 
+  // OLSEN: entities created by code generation (see RadarCodegenEntities)
+  void set_codegen_entities(const RadarCodegenEntities &entities) { this->codegen_entities_ = entities; }
+  // OLSEN: per-entity setters called from satellite1_radar/__init__.py
+  void set_presence(binary_sensor::BinarySensor *x) { this->codegen_entities_.presence = x; }
+  void set_radar_firmware(text_sensor::TextSensor *x) { this->codegen_entities_.radar_firmware = x; }
+  void set_target_state(text_sensor::TextSensor *x) { this->codegen_entities_.target_state = x; }
+  void set_factory_reset(button::Button *x) { this->codegen_entities_.factory_reset = x; }
+  void set_restart(button::Button *x) { this->codegen_entities_.restart = x; }
+  void set_tuner_webui(switch_::Switch *x) { this->codegen_entities_.tuner_webui = x; }
+  void set_moving_distance(sensor::Sensor *x) { this->codegen_entities_.moving_distance = x; }
+  void set_still_distance(sensor::Sensor *x) { this->codegen_entities_.still_distance = x; }
+  void set_moving_energy(sensor::Sensor *x) { this->codegen_entities_.moving_energy = x; }
+  void set_still_energy(sensor::Sensor *x) { this->codegen_entities_.still_energy = x; }
+  void set_detection_distance(sensor::Sensor *x) { this->codegen_entities_.detection_distance = x; }
+  void set_illuminance(sensor::Sensor *x) { this->codegen_entities_.illuminance = x; }
+  void set_update_sensors(button::Button *x) { this->codegen_entities_.update_sensors = x; }
+  void set_targets_total(sensor::Sensor *x) { this->codegen_entities_.targets_total = x; }
+  void set_targets_still(sensor::Sensor *x) { this->codegen_entities_.targets_still = x; }
+  void set_targets_moving(sensor::Sensor *x) { this->codegen_entities_.targets_moving = x; }
+  void set_zone_state(size_t i, text_sensor::TextSensor *x) {
+    if (i < 3)
+      this->codegen_entities_.zone_state[i] = x;
+  }
+
   // --- Radar tuner server ---
   RadarTunerServer &get_tuner_server() { return tuner_server_; }
   void start_tuner();
@@ -71,6 +95,7 @@ class Satellite1Radar : public Component, public uart::UARTDevice {
   void process_detection_();
   void finalize_detection_(RadarType type);
   void create_common_entities_();
+  void hide_entities_for_other_model_();  // OLSEN
 
   RadarType detected_type_{RadarType::UNKNOWN};
   bool detection_started_{false};
@@ -87,7 +112,9 @@ class Satellite1Radar : public Component, public uart::UARTDevice {
 
   text_sensor::TextSensor *radar_type_text_sensor_{nullptr};
 
-  std::unique_ptr<Satellite1RadarTunerSwitch> runtime_tuner_switch_{};
+  // OLSEN: was std::unique_ptr<Satellite1RadarTunerSwitch> runtime_tuner_switch_{}; now codegen-created
+  RadarCodegenEntities codegen_entities_{};
+  bool tuner_callback_attached_{false};  // OLSEN
 
   // Protocol handlers (allocated only for detected radar type)
   std::unique_ptr<LD2410Handler> ld2410_{};
