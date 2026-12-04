@@ -12,6 +12,7 @@ import { Switch } from './controls';
 import { DeveloperCards } from './settings/Developer';
 import { CrashCard, LogsCard } from './settings/Logs';
 import { AuthTokenCard, ChangePasswordCard } from './settings/Security';
+import { TrainingCard } from './settings/Training';
 
 const RELEASES_URL = 'https://github.com/FutureProofHomes/Satellite1-ESPHome/releases';
 const XMOS_RELEASES_URL = 'https://github.com/FutureProofHomes/Satellite1-XMOS/releases';
@@ -358,6 +359,10 @@ const ROUTE_HEADLINES: Record<string, {
     prefix: 'Lock it ',
     em: 'down.'
   },
+  'training': {
+    prefix: 'Teach it ',
+    em: 'your voice.'
+  },
   'logs': {
     prefix: 'Read the ',
     em: 'tape.'
@@ -392,6 +397,9 @@ export const SETTINGS_ROUTES = [{
 }, {
   slug: 'security',
   label: 'Security'
+}, {
+  slug: 'training',
+  label: 'Training'
 }, {
   slug: 'logs',
   label: 'Logs'
@@ -538,6 +546,7 @@ export function DiagnosticsTab({
       {active.slug === 'updates' && <FirmwareCard ctx={ctx} reveal={intent?.card === 'firmware'} />}
       {active.slug === 'security' && <AuthTokenCard ctx={ctx} />}
       {active.slug === 'security' && <ChangePasswordCard ctx={ctx} />}
+      {active.slug === 'training' && <TrainingCard ctx={ctx} />}
       {active.slug === 'logs' && <LogsCard ctx={ctx} intent={intent?.card === 'log' ? intent : null} />}
       {active.slug === 'logs' && <CrashCard ctx={ctx} reveal={intent?.card === 'crash'} />}
       {active.slug === 'integrations' && <HomeAssistantCard ctx={ctx} />}

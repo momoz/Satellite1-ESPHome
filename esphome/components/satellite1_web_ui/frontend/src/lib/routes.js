@@ -24,6 +24,8 @@ const SETTINGS_SUBS = [
   ["device", "device-info"],
   ["updates", "updates"],
   ["security", "security"],
+  // OLSEN: on-device wake word training (olsen_wake_capture).
+  ["training", "training"],
   ["logs", "logs"],
   ["integrations", "integrations"],
   ["recovery", "recovery"],
