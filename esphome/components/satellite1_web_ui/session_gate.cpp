@@ -27,8 +27,9 @@
 
 #include <esp_http_server.h>
 #include <esp_random.h>
-#include <mbedtls/md.h>
-#include <mbedtls/sha256.h>
+// OLSEN: ESP-IDF 6 ships mbedTLS 4 (PSA only; no mbedtls/md.h or mbedtls/sha256.h). SHA-256 comes from
+// ESPHome's sha256 component and HMAC-SHA256 is built on it (RFC 2104), byte-identical to mbedtls_md_hmac.
+#include "esphome/components/sha256/sha256.h"
 
 namespace esphome {
 namespace satellite1_web_ui {
@@ -56,9 +57,39 @@ static void to_hex_(const uint8_t *in, size_t n, char *out) {
   out[n * 2] = '\0';
 }
 
+static void sha256_(const uint8_t *msg, size_t msg_len, uint8_t out[32]) {
+  sha256::SHA256 h;
+  h.init();
+  h.add(msg, msg_len);
+  h.calculate();
+  h.get_bytes(out);
+}
+
 static void hmac_sha256_(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t msg_len, uint8_t out[32]) {
-  const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-  mbedtls_md_hmac(md, key, key_len, msg, msg_len, out);
+  uint8_t k[64] = {0};
+  if (key_len > sizeof(k)) {
+    sha256_(key, key_len, k);
+  } else {
+    memcpy(k, key, key_len);
+  }
+  uint8_t pad[64];
+  uint8_t inner[32];
+  for (size_t i = 0; i < sizeof(pad); i++)
+    pad[i] = k[i] ^ 0x36;
+  sha256::SHA256 h;
+  h.init();
+  h.add(pad, sizeof(pad));
+  h.add(msg, msg_len);
+  h.calculate();
+  h.get_bytes(inner);
+  for (size_t i = 0; i < sizeof(pad); i++)
+    pad[i] = k[i] ^ 0x5c;
+  sha256::SHA256 o;
+  o.init();
+  o.add(pad, sizeof(pad));
+  o.add(inner, sizeof(inner));
+  o.calculate();
+  o.get_bytes(out);
 }
 
 /// JSON-escapes src into out (quote, backslash, control characters), truncating whole escapes when
@@ -781,7 +812,7 @@ void SessionGate::handle_login_(AsyncWebServerRequest *request) {
       // longer than the submit handler. The message is the caller's copy of the nonce, which the
       // constant-time check above proved identical to the one just burned.
       uint8_t pw_hash[32];
-      mbedtls_sha256(reinterpret_cast<const uint8_t *>(this->password_.c_str()), this->password_.size(), pw_hash, 0);
+      sha256_(reinterpret_cast<const uint8_t *>(this->password_.c_str()), this->password_.size(), pw_hash);
       uint8_t mac[32];
       hmac_sha256_(pw_hash, sizeof(pw_hash), reinterpret_cast<const uint8_t *>(n->value().c_str()), n->value().size(),
                    mac);
@@ -910,7 +941,7 @@ void SessionGate::handle_password_(AsyncWebServerRequest *request) {
   bool proof_ok = false;
   if (nonce_ok) {
     uint8_t pw_hash[32];
-    mbedtls_sha256(reinterpret_cast<const uint8_t *>(this->password_.c_str()), this->password_.size(), pw_hash, 0);
+    sha256_(reinterpret_cast<const uint8_t *>(this->password_.c_str()), this->password_.size(), pw_hash);
     uint8_t mac[32];
     hmac_sha256_(pw_hash, sizeof(pw_hash), reinterpret_cast<const uint8_t *>(n->value().c_str()), n->value().size(),
                  mac);

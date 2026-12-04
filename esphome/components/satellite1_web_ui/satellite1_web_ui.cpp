@@ -78,15 +78,19 @@ void Satellite1WebUI::setup() {
     // Whether a stopped stream's track shows is the bar's call (mediaView in the frontend). The
     // hub's lost-connection clear carries timestamp 0, and that one still empties the cache: the
     // server that sent the track is gone.
-    this->sendspin_hub_->add_metadata_update_callback([this](const sendspin::ServerMetadataStateObject &md) {
+    // OLSEN: ESPHome 2026.12's sendspin hands TrackMetadata (string_view fields, not NUL-terminated)
+    // instead of the deprecated ServerMetadataStateObject; copy each present field before passing C strings.
+    this->sendspin_hub_->add_metadata_update_callback([this](const sendspin::TrackMetadata &md) {
       if (md.timestamp != 0 && !md.title && !md.artist && !md.album_artist && !md.album && !md.artwork_url &&
           !md.year && !md.track && !md.progress)
         return;
-      this->handler_.media_set_meta(
-          md.title.has_value() ? md.title->c_str() : nullptr, md.artist.has_value() ? md.artist->c_str() : nullptr,
-          md.album.has_value() ? md.album->c_str() : nullptr,
-          md.artwork_url.has_value() ? md.artwork_url->c_str() : nullptr,
-          md.progress.has_value() ? md.progress->track_duration : 0);
+      const std::string title = md.title ? std::string(*md.title) : std::string();
+      const std::string artist = md.artist ? std::string(*md.artist) : std::string();
+      const std::string album = md.album ? std::string(*md.album) : std::string();
+      const std::string art = md.artwork_url ? std::string(*md.artwork_url) : std::string();
+      this->handler_.media_set_meta(md.title ? title.c_str() : nullptr, md.artist ? artist.c_str() : nullptr,
+                                    md.album ? album.c_str() : nullptr, md.artwork_url ? art.c_str() : nullptr,
+                                    md.progress.has_value() ? md.progress->track_duration : 0);
     });
     this->sendspin_hub_->add_controller_state_callback([this](const sendspin::ServerStateControllerObject &st) {
       // The supported-command list becomes a bitmask, bit n = sendspin command enumerator n, so the

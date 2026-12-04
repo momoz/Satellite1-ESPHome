@@ -81,7 +81,7 @@ DEPENDENCIES = ["network"]
 # Auto-loaded rather than declared a dependency so that the missing-web_server case is reported by
 # _final_validate below, which can say what to add, instead of by the generic dependency error.
 # web_server auto-loads this too; both resolve to the same single instance.
-AUTO_LOAD = ["web_server_base"]
+AUTO_LOAD = ["web_server_base", "sha256"]  # OLSEN: sha256 for session_gate on ESP-IDF 6
 MULTI_CONF = False
 
 # No consume_sockets() call, deliberately. Raising it inflates CONFIG_LWIP_MAX_SOCKETS without
