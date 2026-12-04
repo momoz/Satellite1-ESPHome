@@ -9,11 +9,23 @@ external_components:
       ref: ${ext_comp_repo_ref}
     refresh: 1s
     components:
+      - crash_report
+      - ethernet
+      - extram_bss
       - fusb302b
       - i2s_audio
       - ltr_als_ps
       - memory_flasher
+      # Vendored (see esphome/components/mixer/FPH_VENDOR.md).
+      - mixer
+      # Vendored (see esphome/components/micro_wake_word/FPH_VENDOR.md).
+      - micro_wake_word
+      - mww_runtime_loader
       - satellite1
       - satellite1_radar
+      - satellite1_ring
+      - satellite1_web_ui
       - speaker_source
       - tas2780
+      # Vendored (see esphome/components/voice_assistant/FPH_VENDOR.md).
+      - voice_assistant

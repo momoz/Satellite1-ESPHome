@@ -108,10 +108,8 @@ async def to_code(config):
     await cg.register_component(var, config)
     await uart.register_uart_device(var, config)
 
-    # Expose lightweight tuner HTTP endpoint to Home Assistant device info
-    # so HA can show the Web UI link without enabling full web_server component.
-    cg.add_define("USE_WEBSERVER")
-    cg.add_define("USE_WEBSERVER_PORT", 80)
+    # OLSEN (web-ui-v2): the device now runs the real web_server on port 80 (common/web_ui.yaml), which
+    # defines USE_WEBSERVER itself; the legacy tuner moved to port 8080.
 
     cg.add(
         var.set_device_class_indices(

@@ -88,6 +88,8 @@ The Satellite1 ESPHome firmware should be flashed on your [FutureProofHomes Core
 - Hardware & Software Mute Buttons
 - 360 degree LEDs & Notification Animations
 - Support for TTS Announcements via Home Assistant
+- Routing voice responses to other speakers, and ducking the ones in the same room while you talk
+- A configuration web app served by the device itself, needing no internet connection and no cloud
 - USB-C Power Delivery for easy power input
 
 
@@ -127,6 +129,42 @@ To get a local copy up and running follow these simple example steps. -->
 <!-- Use this space to show useful examples of how a project can be used. Additional screenshots, code examples and demos work well in this space. You may also link to more resources. -->
 
 _For more examples, please refer to the [Documentation](https://docs.futureproofhomes.net)_
+
+### Routing voice responses and ducking the room
+
+A Satellite1 can send its voice responses to other speakers instead of, or as well as, playing them
+itself, and turn down the other media players in its Home Assistant area while you are talking to
+it. Both run entirely from the device — no blueprint, no automation — and both need one Home
+Assistant setting switched on first.
+
+See [docs/TTS-Routing.md](docs/TTS-Routing.md) for setup, the full entity list, the design
+decisions behind the implementation and troubleshooting.
+
+### Configuring the device from your browser
+
+Every Satellite1 serves its own configuration app. Open `http://<device address>/` — or click
+**Visit device** on the ESPHome integration page in Home Assistant, which fills in the address for you.
+
+Sign in once and the browser stays signed in for 90 days. Most sign-ins never type anything: tap **Sign
+in on this device** and approve it at the device itself — a press of the action button, or, for a
+ceiling-mounted device you cannot reach, by repeating a code or wake-word challenge it speaks aloud. The
+password (the username is `satellite1`, the password is shown by the device's **Web UI Password**
+sensor) is always there as a fallback, and Diagnostics offers a sign-in link and QR code for putting the
+app one tap away on a phone's home screen or a Home Assistant dashboard button.
+
+It works without an internet connection and without a cloud service, because the whole app is embedded
+in the firmware. It also keeps working when Home Assistant is unreachable: sensor calibration, the LED
+ring, the radar, the live log and the maintenance actions are all local, and only the parts that
+genuinely need Home Assistant grey out.
+
+Five pages: **Home** for readings and everyday adjustments, **Wake Word** for the wake words and
+sensitivity, **Audio** for TTS routing and room ducking, **Presence** for the mmWave radar, and
+**Diagnostics** for memory, firmware, the live log and recovery actions.
+
+The app is plain HTTP on your LAN. The password is never sent over the wire, but if you want fully
+encrypted browser access, put a reverse proxy (the Nginx Proxy Manager or Caddy add-on) or a Tailscale
+node in front of the device — no firmware change needed. See [docs/web-ui.md](docs/web-ui.md) for that,
+for how the app is built, what it costs in flash and memory, and how to rebuild the bundle.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

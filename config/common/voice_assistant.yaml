@@ -21,6 +21,19 @@ globals:
     type: int
     restore_value: no
     # initial_value: ${voice_assist_not_ready_phase_id}
+  # True from the moment a TTS response starts streaming until the announcement pipeline drains.
+  # Set before any audio exists. audio_gain_reconcile reads it to silence this device's own
+  # response when "Announce on this device" is unticked and the response went to other speakers.
+  - id: tts_playing
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # The DAC level audio_gain_reconcile last asked for. Written only by that script, so a deferred
+  # audio_gain_raise applies the newest answer rather than the one that armed it.
+  - id: dac_target_volume
+    type: float
+    restore_value: no
+    initial_value: '0.55f'
   # Set while Home Assistant verifies a wake word detection (wake word audio). Such a run plays the wake sound and
   # ducks media once Home Assistant accepts the wake word, so a rejected detection stays silent.
   - id: wake_word_verdict_pending
@@ -57,6 +70,10 @@ micro_wake_word:
       id: hey_jarvis
     - model: https://fph-firmware-assets.s3.us-east-1.amazonaws.com/wake-word/okay_nabu.json
       id: okay_nabu
+    # Never call enable_model/disable_model: stop directly - go through the stop_word_arm /
+    # stop_word_disarm scripts below, which pair the flip with publishing stop_word_active. The
+    # web UI's "Listening"/"Paused" status label rides that sensor, and a direct call would let
+    # the label drift from the model's real state.
     - model: https://fph-firmware-assets.s3.us-east-1.amazonaws.com/wake-word/stop.json
       id: stop
       internal: true
@@ -68,66 +85,187 @@ micro_wake_word:
     gain_factor: 6
   stop_after_detection: false
   on_wake_word_detected:
-    # If the wake word is detected when the device is muted (Possible with the software mute switch): Do nothing
+    # Ahead of every gate on purpose: whatever this firing becomes - a conversation, a consumed
+    # sign-in symbol, a silenced alarm - the model just scored its own wake word, and those scores
+    # must not read as "room pressure" in the loader's high-water telemetry. This only opens a 2s
+    # exclusion window and parks the score; it records nothing a gate below would want hidden.
+    # The recording happens at the drain: push_wake_detection (inside the sign-in gate, below)
+    # collects the parked score via take_detection_score, and THAT is what commits the firing to
+    # the persisted Living Graph ring - so a firing consumed as a sign-in symbol never becomes a
+    # dot any signed-in browser could read the challenge off of.
+    - lambda: id(mww_loader)->notify_detection(wake_word);
+    # An open offline-mode sign-in window claims every firing: the wake words are the challenge's
+    # alphabet, and consume_login_wake records this one as a symbol instead of letting it start
+    # the assistant. One thing outranks it - a ringing timer. "Stop" must silence the alarm even
+    # mid-challenge (an alarm that cannot be stopped by voice because someone is signing in would
+    # be the worse bug), so the firing is only offered to the gate when nothing is ringing; the
+    # short-circuit means the symbol is simply not recorded and the challenge can be re-answered.
+    # False the rest of the time, at the cost of one string compare - see common/web_ui_login.yaml
+    # for the whole flow.
     - if:
         condition:
-          lambda: return !id(satellite1_id).microphone_mute().effectively_muted(millis());
-        then:
-          # If a timer is ringing: Stop it, do not start the voice assistant (We can stop timer from voice!)
+          lambda: return id(timer_ringing).state || !id(web_ui_app)->consume_login_wake(wake_word);
+        else:
+          # A consumed challenge symbol. When the gate says it kept the answer on track, blip the
+          # ring green (common/web_ui_login.yaml) - the in-room twin of the login page's
+          # un-bolding chips. A wrong symbol blips nothing; the single quiet-period verdict still
+          # owns saying so.
           - if:
               condition:
-                switch.is_on: timer_ringing
+                lambda: return id(web_ui_app)->take_login_symbol_ok();
               then:
-                - switch.turn_off: timer_ringing
-              # Stop voice assistant if running
-              else:
+                - script.execute: login_symbol_flash
+        then:
+          # The detection ring behind the app's "say it now" test moment and the Diagnostics
+          # history. Inside the gate on purpose: a firing the sign-in challenge consumed is an
+          # answer to a secret, and must not land in a history any signed-in browser can read.
+          - lambda: id(web_ui_app)->push_wake_detection(wake_word);
+          # An open test window claims the firing next (owner request, September 2026): the person
+          # is checking whether a freshly downloaded word fires at all, and the ring push above is
+          # the whole answer - starting a conversation on every attempt made testing miserable. A
+          # ringing timer outranks the window for the same reason it outranks the sign-in gate:
+          # an alarm that voice cannot stop because a browser somewhere is testing would be the
+          # worse bug.
+          - if:
+              condition:
+                lambda: return id(timer_ringing).state || !id(web_ui_app)->wake_test_active();
+              then:
+                # If the wake word is detected when the microphones are effectively muted (software or
+                # hardware, or a hardware state too stale to trust): Do nothing
                 - if:
                     condition:
-                      voice_assistant.is_running:
+                      lambda: return !id(satellite1_id).microphone_mute().effectively_muted(millis());
                     then:
-                      voice_assistant.stop:
-                    # Stop any other media player announcement
-                    else:
+                      # If a timer is ringing: Stop it, do not start the voice assistant (We can stop timer from voice!)
                       - if:
                           condition:
-                            media_player.is_announcing:
-                              id: external_media_player
-
+                            switch.is_on: timer_ringing
                           then:
-                            - media_player.stop:
-                                announcement: true
-                                id: external_media_player
-                          # Start the voice assistant and play the wake sound, if enabled
+                            - switch.turn_off: timer_ringing
+                          # Stop voice assistant if running
                           else:
                             - if:
-                                # With wake word audio, Home Assistant verifies the detection. The device streams the
-                                # buffered audio at once, so the command can follow the wake word. The LEDs light now;
-                                # the wake sound waits for Home Assistant to accept (on_wake_word_detected).
                                 condition:
-                                  lambda: return id(va).is_wake_word_audio_active();
+                                  voice_assistant.is_running:
                                 then:
-                                  - lambda: |-
-                                      id(wake_word_verdict_pending) = true;
-                                      id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
-                                  - script.execute: control_leds
-                                  - voice_assistant.start:
-                                      wake_word: !lambda return wake_word;
+                                  # A response this device routed elsewhere is playing there too, so the local
+                                  # stop fans out. The script's own guard makes it free when nothing was routed.
+                                  # Before the answer went out, the routed speakers are playing hold clips
+                                  # instead, and interaction_hold_stop ends those; each script's guard leaves
+                                  # the other's case alone.
+                                  - voice_assistant.stop:
+                                  - script.execute: tts_remote_stop
+                                  - script.execute: interaction_hold_stop
+                                # Stop any other media player announcement
                                 else:
                                   - if:
                                       condition:
-                                        switch.is_on: wake_sound
+                                        media_player.is_announcing:
+                                          id: external_media_player
+
                                       then:
-                                        - script.execute:
-                                            id: play_sound
-                                            priority: true
-                                            sound_file: "wake_word_triggered_sound"
-                                        - delay: 300ms
-                                  - if:
-                                      condition:
-                                        lambda: return !id(satellite1_id).microphone_mute().effectively_muted(millis());
-                                      then:
-                                        - voice_assistant.start:
-                                            wake_word: !lambda return wake_word;
+                                        # Ahead of the local stop on purpose: the broadcast's guard reads the
+                                        # announcement source's state, and stopping the pipeline is what makes
+                                        # that unreadable. Order is enough - the stop below is a command the
+                                        # media player processes on its own loop, after this guard has run.
+                                        - script.execute: tts_stop_broadcast
+                                        - media_player.stop:
+                                            announcement: true
+                                            id: external_media_player
+                                        # The usual path for "stop" mid-response: the pipeline has ended by the
+                                        # time the audio is still playing, so is_running above is already false.
+                                        - script.execute: tts_remote_stop
+                                      # Start the voice assistant and play the wake sound, if enabled
+                                      else:
+                                        - if:
+                                            # OLSEN (wake word audio): Home Assistant verifies the detection. The device
+                                            # streams the buffered audio at once, so the command can follow the wake word.
+                                            # The LEDs light now; the wake sound and ducking wait for Home Assistant to
+                                            # accept (voice_assistant on_wake_word_detected), as does the remote chime, so a
+                                            # rejected detection stays silent everywhere.
+                                            condition:
+                                              lambda: return id(va).is_wake_word_audio_active();
+                                            then:
+                                              - lambda: |-
+                                                  id(wake_word_verdict_pending) = true;
+                                                  id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
+                                              - lambda: id(web_ui_app)->queue_fsd_for(wake_word);
+                                              - script.execute: control_leds
+                                              - voice_assistant.start:
+                                                  wake_word: !lambda return wake_word;
+                                            else:
+                                              # Ahead of the local chime so the call is out before the 300ms below,
+                                              # and outside the switch beneath it because that one governs this
+                                              # device's speaker alone - each target's own Wake sound decides for
+                                              # itself. Everything that suppresses the local chime still suppresses
+                                              # this: muted microphones, a ringing timer, a running assistant and an
+                                              # announcement already playing are all branches that never reach here.
+                                              - script.execute: remote_wake_chime_send
+                                              # This wake word's finished speaking detection, copied onto Home
+                                              # Assistant's select before the start that reads it (see the
+                                              # select: block below). The write leaves from the web UI's loop
+                                              # within an iteration; the chime's 300ms covers its trip, and
+                                              # without a chime a queued write gets 150ms of its own. Nothing
+                                              # queued - unset, or already Home Assistant's value - waits for
+                                              # nothing.
+                                              - if:
+                                                  condition:
+                                                    switch.is_on: wake_sound
+                                                  then:
+                                                    - lambda: id(web_ui_app)->queue_fsd_for(wake_word);
+                                                    - script.execute:
+                                                        id: play_sound
+                                                        priority: true
+                                                        sound_file: "wake_word_triggered_sound"
+                                                    - delay: 300ms
+                                                  else:
+                                                    - if:
+                                                        condition:
+                                                          lambda: return id(web_ui_app)->queue_fsd_for(wake_word);
+                                                        then:
+                                                          - delay: 150ms
+                                              - if:
+                                                  condition:
+                                                    lambda: return !id(satellite1_id).microphone_mute().effectively_muted(millis());
+                                                  then:
+                                                    - voice_assistant.start:
+                                                        wake_word: !lambda return wake_word;
+
+# Runtime wake word loading: the device's two wake word slots, which the web app's Primary/Secondary
+# pickers write. A slot holds a built-in model id or a microWakeWord manifest URL; URLs are
+# downloaded into PSRAM over the existing http_request client, validated, and handed to
+# micro_wake_word's runtime model API. The model itself is never stored in flash - the slot
+# remembers the URL and fetches it again on boot (owner decision, September 2026). The component
+# also owns the invariant that a model is enabled exactly when a slot names it, and adopts wake
+# word changes Home Assistant makes through its own select, so the two faces cannot fight.
+mww_runtime_loader:
+  id: mww_loader
+  micro_wake_word_id: mww
+  # The advertised wake word set changed - a downloaded word arrived or left. Home Assistant only
+  # reads a device's wake word list when it connects, and this protocol generation has no
+  # configuration-changed push, so it is asked to reload this device's config entry: it
+  # disconnects, reconnects, re-fetches the voice assistant configuration, and rebuilds the wake
+  # word selects with the new word in their options. Deterministic where the loader's old
+  # connection drop was a hope (the stale "No Wake Word" select was a reconnect whose re-read never
+  # came), and it works with the browser closed - the app's pairing loop is a second layer, not the
+  # only writer. Same mechanism and same jinja as the radar's entity-layout reload in mmwave.yaml;
+  # tts_self_entry_jinja is defined in tts_routing.yaml and both packages are always included by
+  # satellite1.base.yaml. The brief entity flicker a reload causes in HA dashboards is accepted
+  # (same trade the radar package made). If Home Assistant is not connected there is nothing to do:
+  # its next connection starts with a fresh fetch anyway.
+  on_wake_word_set_changed:
+    - if:
+        condition: api.connected
+        then:
+          - logger.log: "Wake word set changed; asking Home Assistant to reload this device"
+          - homeassistant.service:
+              service: homeassistant.reload_config_entry
+              data_template:
+                entry_id: >-
+                  ${tts_self_entry_jinja}
+                  {{ ns.entry }}
+              variables:
+                mac: !lambda 'return esphome::get_mac_address_pretty();'
 
 voice_assistant:
   id: va
@@ -180,13 +318,12 @@ voice_assistant:
             - lambda: return !id(init_in_progress);
             - lambda: return code != "duplicate_wake_up_detected";
         then:
+          # Ahead of the phase on purpose: a poll that reads the error phase must find this error's
+          # message under it, not the previous one's.
+          - lambda: id(web_ui_app)->note_voice_error(message);
           - lambda: id(voice_assistant_phase) = ${voice_assist_error_phase_id};
           - script.execute: control_leds
-    # Stop ducking audio.
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 0   # 0 dB means no reduction
-        duration: 1.0s
+    - script.execute: release_tts_playback_level
     # Home Assistant neither accepted nor rejected the wake word in time: show the error briefly
     - if:
         condition:
@@ -196,7 +333,8 @@ voice_assistant:
           - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
           - script.execute: control_leds
 
-  # When the voice assistant starts: duck audio.
+  # When the voice assistant starts: duck audio (audio_gain_reconcile). A wake word Home Assistant still
+  # has to verify is not ducked until it is accepted - audio_gain_reconcile reads wake_word_verdict_pending.
   on_start:
     # Covers direct API starts as well as local automations.
     - if:
@@ -204,15 +342,7 @@ voice_assistant:
           lambda: return id(satellite1_id).microphone_mute().effectively_muted(millis());
         then:
           - voice_assistant.stop:
-    # A wake word Home Assistant still has to verify ducks once it is accepted (on_wake_word_detected)
-    - if:
-        condition:
-          lambda: return !id(wake_word_verdict_pending);
-        then:
-          - mixer_speaker.apply_ducking:
-              id: media_mixing_input
-              decibel_reduction: 20   # Number of dB quieter; higher implies more quiet, 0 implies full volume
-              duration: 0.0s          # The duration of the transition (default is 0)
+    - script.execute: audio_gain_reconcile
   # Home Assistant accepted the wake word it verified (wake word audio only): duck audio, play the wake sound
   on_wake_word_detected:
     - if:
@@ -220,10 +350,8 @@ voice_assistant:
           lambda: return id(wake_word_verdict_pending);
         then:
           - lambda: id(wake_word_verdict_pending) = false;
-          - mixer_speaker.apply_ducking:
-              id: media_mixing_input
-              decibel_reduction: 20
-              duration: 0.0s
+          - script.execute: audio_gain_reconcile
+          - script.execute: remote_wake_chime_send
           - if:
               condition:
                 switch.is_on: wake_sound
@@ -238,6 +366,7 @@ voice_assistant:
         id(wake_word_verdict_pending) = false;
         id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
+    - script.execute: audio_gain_reconcile
   on_listening:
     - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
     - script.execute: control_leds
@@ -247,6 +376,29 @@ voice_assistant:
   on_stt_vad_end:
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
     - script.execute: control_leds
+  # What the device heard, for the Voice card in the web UI. Held in a ring of eight on the device
+  # and never written to flash, so this is a "what did it mishear" readout rather than a history.
+  #
+  # The pairing window gets first refusal: while an online-mode sign-in is waiting for its spoken
+  # code, the transcript is the answer to a challenge, not a query. Consumed means the pipeline is
+  # stopped before the intent stage can ship the code to the conversation agent, the utterance
+  # stays off the Voice card, and the mic reopens for another attempt if the gate left any - the
+  # gate itself counts the misses and closes the window on the third.
+  on_stt_end:
+    - if:
+        condition:
+          lambda: return id(web_ui_app)->consume_login_transcript(x);
+        then:
+          - voice_assistant.stop:
+          # If the window is still pending after the gate saw the transcript, the attempt was
+          # wrong - flag it so the next prompt says so instead of replaying the welcome. A match
+          # closes the window, login_voice_pending() reads false, and the flag stays untouched.
+          - lambda: |-
+              if (id(web_ui_app)->login_voice_pending())
+                id(login_code_retry) = true;
+          - script.execute: login_code_relisten
+        else:
+          - lambda: id(web_ui_app)->push_utterance(x, true);
   on_intent_progress:
     - if:
         condition:
@@ -257,6 +409,10 @@ voice_assistant:
           - script.execute: control_leds
           # Start a script that would potentially enable the stop word if the response is longer than a second
           - script.execute: activate_stop_word_once
+          # Marks the response as this device's own, which is what unticking "Announce on this
+          # device" silences.
+          - lambda: id(tts_playing) = true;
+          - script.execute: audio_gain_reconcile
   on_tts_start:
     - if:
         condition:
@@ -267,18 +423,41 @@ voice_assistant:
           - script.execute: control_leds
           # Start a script that would potentially enable the stop word if the response is longer than a second
           - script.execute: activate_stop_word_once
+    - lambda: id(tts_playing) = true;
+    # The reply, paired with the on_stt_end line above so the card can show both halves. Not during
+    # a spoken-code sign-in window: the announce path fires this trigger with the prompt text, and
+    # the prompt CONTAINS the code - on_stt_end already keeps the spoken answer off the card, and
+    # printing the question would hand the secret to whoever is already signed in while someone
+    # else is proving presence.
+    - if:
+        condition:
+          lambda: 'return !id(web_ui_app)->login_voice_pending();'
+        then:
+          - lambda: id(web_ui_app)->push_utterance(x, false);
+    - script.execute: audio_gain_reconcile
   # When the voice assistant ends ...
   on_end:
     # A run stopped before Home Assistant's verdict gets neither an accept nor a reject
     - lambda: id(wake_word_verdict_pending) = false;
+    # While a spoken-code sign-in window is open, the conversation has to keep reopening. A turn
+    # started by login_code_converse (assist_satellite.start_conversation) ends on VAD silence if the
+    # person has not answered yet - the common case, since the prompt takes a moment to process - and
+    # without re-arming here their reply lands when nothing is listening and the window idles to its
+    # 60s timeout (the reported bug). The re-arm is guarded and delayed inside login_code_relisten,
+    # and it stops on its own the moment the window approves or closes, since login_voice_pending()
+    # then reads false. Only fires during a pending spoken-code window; a normal wake-word
+    # conversation reads false here and skips it.
+    - if:
+        condition:
+          lambda: 'return id(web_ui_app)->login_voice_pending();'
+        then:
+          - script.execute: login_code_relisten
     - wait_until:
         not:
           voice_assistant.is_running:
-    # Stop ducking audio.
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 0   # 0 dB means no reduction
-        duration: 1.0s
+    # Runs in its own script so the phase/LED reset below is not held up by the tail of the
+    # response, which can still have seconds of audio left in the announcement pipeline.
+    - script.execute: release_tts_playback_level
     # Stop the script that would potentially enable the stop word if the response is longer than a second
     - script.stop: activate_stop_word_if_tts_step_is_long
     # Disable the stop word (If the tiemr is not ringing)
@@ -359,15 +538,83 @@ script:
       # Enable stop wake word
       # - lambda: id(stop).enable();
 
+  # The only two ways the stop model may be flipped. Each pairs the enable/disable with publishing
+  # stop_word_active in the same instant, so the web UI's "Listening"/"Paused" label flips when
+  # the firmware flips, by construction - the publish and the flip cannot separate, and the state
+  # rides the /events stream the app already holds open. Every call site below and in timer.yaml
+  # goes through these; see the note on the model definition above.
+  - id: stop_word_arm
+    then:
+      - micro_wake_word.enable_model: stop
+      - binary_sensor.template.publish:
+          id: stop_word_active
+          state: ON
+
+  - id: stop_word_disarm
+    then:
+      - micro_wake_word.disable_model: stop
+      - binary_sensor.template.publish:
+          id: stop_word_active
+          state: OFF
+
+  # Arms the stop word for an announcement this device did not produce - a response another
+  # Satellite1 routed here, or a tts.speak - so the person standing next to whichever speaker is
+  # talking can say "stop" and be heard by it. Own responses are activate_stop_word_once's job
+  # below, told apart by tts_playing, which only this device's own pipeline sets.
+  #
+  # Fired from external_media_player's on_announcement, which is a state edge - it does not fire
+  # again when a chime hands over to the response with the state never leaving ANNOUNCING. Hence
+  # the wait: the script outlives the chime and arms when the HTTP source starts, rather than
+  # sampling once at an instant when the chime is what is playing. The timeout covers the case
+  # where no speech follows - a bare chime, a timer - and mode: restart makes a burst of
+  # announcements collapse into the newest.
+  - id: announce_stop_word_arm
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            lambda: |-
+              return id(http_announcement_source).get_state() ==
+                     media_source::MediaSourceState::PLAYING;
+          timeout: 5s
+      - if:
+          condition:
+            and:
+              - switch.is_on: stop_word_interrupt
+              - switch.is_off: timer_ringing
+              - lambda: 'return !id(tts_playing);'
+              - lambda: |-
+                  return id(http_announcement_source).get_state() ==
+                         media_source::MediaSourceState::PLAYING;
+              - media_player.is_announcing:
+                  id: external_media_player
+          then:
+            - script.execute: stop_word_arm
+            - wait_until:
+                not:
+                  media_player.is_announcing:
+                    id: external_media_player
+            - if:
+                condition:
+                  and:
+                    - switch.is_off: timer_ringing
+                    - lambda: 'return !id(tts_playing);'
+                then:
+                  - script.execute: stop_word_disarm
+
   - id: activate_stop_word_once
     then:
       - delay: 1s
-      # Enable stop wake word
+      # Enable stop wake word. The toggle gates only this response-interrupt arming; a ringing
+      # timer arms the model from timer.yaml regardless, because silencing a timer by voice is
+      # behaviour people already have and should not lose to a switch about answers.
       - if:
           condition:
-            switch.is_off: timer_ringing
+            and:
+              - switch.is_off: timer_ringing
+              - switch.is_on: stop_word_interrupt
           then:
-            - micro_wake_word.enable_model: stop
+            - script.execute: stop_word_arm
             - wait_until:
                 not:
                   media_player.is_announcing:
@@ -376,7 +623,159 @@ script:
                 condition:
                   switch.is_off: timer_ringing
                 then:
-                  - micro_wake_word.disable_model: stop
+                  - script.execute: stop_word_disarm
+
+  # The only writer of the output level and both mixer gains. Music and announcements share one
+  # DAC, so the DAC sits at the louder of the two levels and each mixer input is scaled down to its
+  # own, with 0 as true silence (mixer_speaker set_gain, vendored in esphome/components/mixer).
+  # Everything below is a pure function of the current state, so running it from any trigger at
+  # any time converges on the same answer; nothing latches.
+  #
+  # See docs/TTS-Routing.md for the gain model.
+  - id: audio_gain_reconcile
+    mode: restart
+    then:
+      - lambda: |-
+          // dB per unit of level: the active output's span between its volume limits. The media
+          // player's volume maps straight onto it (volume_min: 0.0, volume_max: 1.0 in
+          // media_player.yaml), so this and dac_target_volume below have to move together.
+          const float db_per_unit = id(dac_proxy).volume_span_db();
+
+          // Mute and volume 0 are the same thing to the music: no music.
+          const float media_setting = id(external_media_player).volume;
+          const float music =
+              (id(external_media_player).is_muted() || media_setting < 0.001f) ? 0.0f : media_setting;
+          // 0 on the slider means "auto": announcements follow the music level, so one volume
+          // and one mute govern the whole device.
+          //
+          // has_state() is not padding: Number::state is uninitialized until its first
+          // publish_state(), and the media player publishes its own volume from setup(), which
+          // fires on_volume and lands here - so this can run before the slider has restored.
+          const float av_setting =
+              id(announcement_volume).has_state() ? id(announcement_volume).state / 100.0f : 0.0f;
+          float announcement = (av_setting > 0.0f) ? av_setting : music;
+          // The level the DAC is driven to, so whichever input needs to be loudest gets there
+          // without a boost. Deliberately not conditional on anything playing: holding it here is
+          // what lets an announcement this device had no warning of start at the right level on
+          // its first sample.
+          const float ref = std::max(music, announcement);
+
+          if (id(tts_routing_to_remote) && id(tts_playing) && !id(web_ui_app)->selection().local_speaker()) {
+            // "Announce on this device" is unticked and the response went to other speakers.
+            announcement = 0.0f;
+          }
+
+          // OLSEN: a run still waiting on Home Assistant's wake word verdict does not duck yet.
+          const bool voice_active =
+              (id(va).is_running() && !id(wake_word_verdict_pending)) ||
+              id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING ||
+              id(timer_ringing).state;
+
+          // A level of 0 is gain 0, not a large cut: that is the whole point of the gain stage.
+          auto gain_for = [&](float level, float extra_db) -> float {
+            if (level <= 0.0f) {
+              return 0.0f;
+            }
+            const float db = -db_per_unit * (ref - level) - extra_db;
+            return std::min(1.0f, powf(10.0f, db / 20.0f));
+          };
+          const float music_gain = gain_for(music, voice_active ? 20.0f : 0.0f);
+          const float ann_gain = gain_for(announcement, 0.0f);
+
+          // An input that is playing and about to be cut must not hear the DAC go up until the cut
+          // has reached the audio already queued downstream (the I2S speaker's 500 ms buffer on top
+          // of the mixer's 100 ms), or it blasts for a moment. Read before the new gains land.
+          auto cut_while_playing = [](mixer_speaker::SourceSpeaker *input, float next) -> bool {
+            return (next < input->get_gain() - 0.001f) && (input->is_running() || input->has_buffered_data());
+          };
+          const bool must_wait = cut_while_playing(id(media_mixing_input), music_gain) ||
+                                 cut_while_playing(id(announcement_mixing_input), ann_gain);
+
+          id(media_mixing_input)->set_gain(music_gain);
+          id(announcement_mixing_input)->set_gain(ann_gain);
+
+          id(dac_target_volume) = ref;
+          const float level_now = id(dac_proxy).level();
+          if (id(dac_target_volume) <= level_now + 0.0005f) {
+            // Lowering is safe at any moment - queued audio just plays a little quieter.
+            id(audio_gain_raise).stop();
+            id(dac_proxy).set_level(id(dac_target_volume));
+          } else if (must_wait) {
+            // Re-armed on every new cut, so the wait always covers the newest one.
+            id(audio_gain_raise).execute();
+          } else if (!id(audio_gain_raise).is_running()) {
+            id(dac_proxy).set_level(id(dac_target_volume));
+          }
+          // Otherwise a raise is already waiting out an earlier cut and will apply this target.
+
+          ESP_LOGD("audio_gain",
+                   "music %.2f, announcement %.2f (setting %.2f), ref %.2f -> music gain %.3f, "
+                   "announcement gain %.3f, DAC %.2f (now %.2f)%s",
+                   music, announcement, av_setting, ref, music_gain, ann_gain, id(dac_target_volume),
+                   id(dac_proxy).level(), id(audio_gain_raise).is_running() ? ", raise deferred" : "");
+
+  # Deferred half of the reconciler: raise the DAC only once a gain cut has reached the audio
+  # already queued downstream. i2s_audio_speaker defaults to buffer_duration: 500ms on top of the
+  # mixer's 100ms, so ~600ms is genuinely in flight. Reads dac_target_volume when it fires, so a
+  # burst of reconciles in the meantime lands as the newest answer.
+  - id: audio_gain_raise
+    mode: restart
+    then:
+      - delay: 800ms
+      - lambda: id(dac_proxy).set_level(id(dac_target_volume));
+
+  # The voice assistant pipeline ends before its audio does, so keep tts_playing - and with it the
+  # "Announce on this device" silence - until the response has actually drained.
+  - id: release_tts_playback_level
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            not:
+              media_player.is_announcing: external_media_player
+          timeout: 30s
+      - lambda: id(tts_playing) = false;
+      - script.execute: audio_gain_reconcile
+
+switch:
+  # Whether a spoken "stop" can cut off the assistant mid-answer. Gates the arming in
+  # activate_stop_word_once above, not the model itself: the stop model stays internal and
+  # disabled at boot, and a ringing timer still arms it from timer.yaml with this off.
+  #
+  # internal: true - this is a web-app control (the Voice Input card), reached over the web
+  # server's REST under include_internal. Home Assistant's wake word slots know nothing about
+  # the stop model, so nothing there can fight this switch.
+  - platform: template
+    id: stop_word_interrupt
+    name: "Say Stop To Interrupt"
+    icon: "mdi:stop-circle-outline"
+    entity_category: config
+    internal: true
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+binary_sensor:
+  # Whether the stop model is running right now - published by stop_word_arm/stop_word_disarm in
+  # the same instant they flip the model, which is what keeps it honest (the scripts are the only
+  # callers, see the note on the model definition). The stop_word_interrupt switch above is the
+  # preference; this is the runtime state, and the difference is exactly what the web UI's
+  # "Listening"/"Paused" label reports. internal: true like the switch - a web-app fact, reached
+  # over the web server's /events under include_internal. No restore: the model is disabled at
+  # boot and this initialises false to match.
+  - platform: template
+    id: stop_word_active
+    name: "Stop Word Active"
+    internal: true
+
+# The "Wake word sensitivity" selects are gone (owner decision, September 20 2026). Sensitivity is
+# the Wake Word Tuner's job now - the web app measures the room and the customer's voice and applies
+# a threshold - and a five-option select cannot express a measured value; a control that can only
+# misrepresent the real one is worse than none. The tuner writes through mww_runtime_loader, which
+# persists per slot and re-applies at boot.
+# OLSEN: the select below is kept anyway - it is an existing Home Assistant entity (unique ID preserved), and it
+# drives Nick's wake-word-audio cutoffs (apply_wake_word_sensitivity), which drop the cutoffs while Home Assistant
+# verifies detections. A threshold the Wake Word Tuner applied through mww_runtime_loader is overwritten by this
+# script when Home Assistant (re)connects or the select changes; use one or the other.
 
 select:
   - platform: template
@@ -394,3 +793,43 @@ select:
       # Options are in the order of apply_wake_word_sensitivity's cutoff tables
       - lambda: id(wake_word_sensitivity_level) = i;
       - script.execute: apply_wake_word_sensitivity
+  # Finished speaking detection per wake word slot, the web app's per-word setting. Home Assistant
+  # keeps one "Finished speaking detection" select per satellite and reads it when each pipeline
+  # starts, so on_wake_word_detected above copies the firing slot's value onto it just before
+  # voice_assistant.start (queue_fsd_for in satellite1_web_ui). `unset` writes nothing, which is
+  # how both ship - a device nobody has configured keeps Home Assistant's single value for every
+  # wake word, exactly as before. The other three are Home Assistant's own option values, forwarded
+  # verbatim, so they must not be renamed.
+  #
+  # Visible to Home Assistant but disabled there by default: the app is where these are set, and two
+  # extra selects beside Home Assistant's own would read as a duplicate of it. disabled_by_default
+  # does not hide them from web_server - it only filters on internal - so /events and the REST set
+  # still reach them.
+  - platform: template
+    id: fsd_primary
+    name: "Primary Wake Word Finished Speaking"
+    icon: "mdi:account-voice"
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    initial_option: "unset"
+    options:
+      - "unset"
+      - "aggressive"
+      - "default"
+      - "relaxed"
+  - platform: template
+    id: fsd_secondary
+    name: "Secondary Wake Word Finished Speaking"
+    icon: "mdi:account-voice"
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    initial_option: "unset"
+    options:
+      - "unset"
+      - "aggressive"
+      - "default"
+      - "relaxed"

@@ -1,0 +1,881 @@
+####################################################################################################
+# The on-device web app's Home Assistant data layer.
+#
+# The browser holds no Home Assistant token, and asking a customer for one so they can open their own
+# device's settings page is not a setup step this product can have. So the device asks, over the
+# native API connection it already has, caches the answer, and serves it to the browser from
+# GET /api/sat1/ha.
+#
+# The sync carries everything Home Assistant knows and this device does not: which areas exist, which
+# media players are in them, and which other FutureProofHomes devices are on the network. It is
+# rendered on Home Assistant's side, exactly as announce_targets_ma_check already does, so only the result
+# crosses the wire rather than the whole entity registry.
+#
+# It arrives a page at a time, because the native API's receive buffer grows to the largest message
+# it has ever handled and is released only once, early in the connection - so one reply carrying the
+# whole document would pin that much internal heap for the rest of the boot. The pages concatenate
+# back into the same document, so nothing above the transport is aware of them.
+#
+# See docs/TTS-Routing.md for the routing this shares its area walk with.
+####################################################################################################
+
+substitutions:
+  # How many bytes of the document one page carries.
+  #
+  # The API's receive buffer grows to the largest message it has ever handled and is released
+  # exactly once, at the end of the initial entity sync (api_connection.cpp:416). Nothing releases
+  # it again, so what the device pays for the rest of the boot is set by the largest single reply
+  # rather than by the size of the sync.
+  #
+  # 1024 balances that against round trips, which are not free on the fallback rung: rung 2 takes
+  # about three seconds a call.
+  #
+  # Not a hard bound. The slicing below never splits a piece, because half a JSON object is not
+  # something the other end can be handed, so one area with many players can exceed it.
+  web_ui_ha_page_bytes: "1024"
+
+  # The bound on the page loop. The loop ends when Home Assistant says so, so this only catches a
+  # template that never does - well past what the size cap can produce, and inside the two digits
+  # `pg` is written into.
+  web_ui_ha_max_pages: "40"
+
+  # The whole payload, rendered by Home Assistant, one page at a time.
+  #
+  # Expects `mac`, which cannot be sent as a variable. Home Assistant renders a response_template
+  # with only {"response": ...} in scope, while data_template gets the call's variables through
+  # render_complex - so web_ui_ha_template below prepends its own `{% set mac = ... %}` and the
+  # shared walk reads it exactly as ducking's callers do. `pg`, the page being asked for, arrives
+  # the same way and for the same reason.
+  #
+  # It is also rendered with strict=True, which makes any undefined reference a hard error with no
+  # partial result. That is stricter than Developer Tools: a template that renders there can still
+  # fail here.
+  #
+  # Music Assistant entities are rejected for the reason announce_targets_ma_check explains - a speaker
+  # with two entity ids would otherwise appear twice. This device's own media player used to be
+  # rejected through `mine` from the shared walk; it is now kept and tagged (caps bit 4 below), so
+  # the app can show it greyed with "This device" instead of leaving a hole where its owner expects
+  # a row - its Announce box is the "Announce on this device" setting, and ducking yourself while
+  # you talk is never right, but a player silently missing from the list reads as a bug. Measured against a
+  # 22-area, 104-media-player installation: 82 bytes per player (85 with the capability int below,
+  # 87 with availability), 90 per device, 4.3KB in total - before
+  # the switcher's URL and availability fields (roughly 30 bytes per device) and its variant labels
+  # (transport, radar, presence - about ten more).
+  #
+  # One call returns {"m": 1, "d": "<fragment>"}: `m` is whether another page follows, `d` is this
+  # page's slice. Concatenating every `d` in order reproduces the document below byte for byte, so
+  # the component appends the slices into PSRAM and the frontend parses what it always did.
+  #
+  # The fragment is wrapped in an object rather than returned bare because Home Assistant puts every
+  # rendered template through literal_eval. An object parses and comes back as structure; a bare
+  # fragment raises and comes back as raw rendered text, carrying every newline and indent the loops
+  # below emit between their tags.
+  #
+  # Shape of the reassembled document:
+  #   {"area": "Media Room", "aid": "media_room",
+  #    "areas": [{"i": "kitchen", "n": "Kitchen", "p": [["media_player.kitchen", "Kitchen Sonos", 3, 1]]}],
+  #    "loose": [["media_player.all_sonos", "All Sonos", 1, 1]],
+  #    "dev": [["Satellite1", "Ceiling Mount", "Media Room", "3c:0f:02:c5:ac:00", "dev (ESP...)",
+  #             "http://192.168.4.31", 1, "s3cret", "e", 2450, 1, "192.168.4.31"]],
+  #    "asst": {"o": ["Home Assistant Cloud", "OllamaBradStudio"],
+  #             "s": [["select.sat1_wake_word", "Hey Jarvis", "select.sat1_assistant", "preferred"],
+  #                   ["select.sat1_wake_word_2", "no_wake_word", "select.sat1_assistant_2", "preferred"]]},
+  #    "cv": [["conversation.home_assistant", "Home Assistant"], ["conversation.ollama", "Ollama"]]}
+  #
+  # `i` is the area id and `aid` this device's own. Both are ids rather than names because the stored
+  # selection references areas, `area_entities()` takes an id directly, and an id survives a rename -
+  # a selection keyed on the display name would silently empty itself when someone renamed a room.
+  #
+  # `loose` is every media player Home Assistant has put in no area at all, which is most of them: 40
+  # of 104 on the test installation, against 37 that are in one. That is why the app has a "No Area
+  # Assigned" group rather than treating unassigned players as an edge case. Music Assistant entities
+  # are rejected from it for the same reason they are rejected from the areas - many of the duplicates
+  # are unassigned, and a group made mostly of speakers that clip on Sonos is a trap, not a feature.
+  #
+  # A player row's third element is a capability int: bit 1 says the player answers
+  # media_player.play_media (PLAY_MEDIA, 512 in supported_features), bit 2 that it answers
+  # media_player.volume_set (VOLUME_SET, 4). The app uses it to grey rows out per tree - routing
+  # needs bit 1, ducking bit 2 - and the call-time walks in tts_routing.yaml and area_ducking.yaml
+  # apply the same test, because Home Assistant raises ServiceNotSupported for an explicitly listed
+  # entity that lacks a service's required feature *before calling anything*, so one incompatible
+  # player would fail the whole call for every speaker in it. A player whose supported_features
+  # cannot be read (unavailable, attributes gone) is sent as 3 rather than 0, so a temporarily
+  # offline speaker keeps its place in a selection its owner already made. Rows supporting neither
+  # call are kept, not dropped: a player silently missing from the list reads as a bug, a greyed
+  # row explains itself. Bit 4 marks this device's own media player, which the app greys in both
+  # trees as "This device" - the call-time walks still reject it through `mine`, so the tag is
+  # display-only. An int, never a boolean, for the literal_eval reason above.
+  #
+  # Bits 8 and 16 say what happens to a player while it plays this device's responses, which the
+  # app shows as a locked Duck box beside a ticked Announce box (October 2026). 8: a Sonos, or a
+  # Satellite1 on firmware with an Announcement Volume control, is held announcing by
+  # interaction_hold_loop in tts_routing.yaml and lowers its own music. 16: any other brand that
+  # answers volume_set is turned down to Remote Ducking Volume. A Satellite1 on older firmware gets neither, and is ducked only if ticked. The
+  # same tests as duck_players_jinja in area_ducking.yaml, which is where they take effect.
+  #
+  # Registry ghosts are dropped before any of that: an entity that is in Home Assistant's registry
+  # but that no loaded integration provides gets a stub state with `restored: true` (a stale
+  # registration from renamed or re-registered hardware - found on a live install as
+  # media_player.satellite1_c2faf0, the old name of a device whose real player was right above it).
+  # A real speaker that is merely powered off never carries the attribute - its integration owns the
+  # state - so this cannot hide a working player. It can briefly hide a real one right after a Home
+  # Assistant restart, while that player's integration is still loading; the next sync (every HA
+  # reconnect, every page open) self-heals. Dropped rather than greyed, despite the keep-and-explain
+  # rule below: that rule exists for players someone owns and might look for, and a ghost is not one -
+  # showing it is what read as a bug.
+  #
+  # The fourth element is availability: 1 while the player's state is anything real, 0 for
+  # `unavailable` or `unknown`. The app greys an offline row and marks it "Offline" without
+  # touching its checkbox - the selection persists, so the player resumes routing and ducking the
+  # moment it comes back - and announce_targets_resolve in tts_routing.yaml applies the same state test
+  # at call time, so no play_media, chime, stop or volume call targets a player that is off the
+  # network. Missing on payloads cached by older firmware, which the app reads as online - the
+  # behaviour those payloads always had.
+  #
+  # The name is `name_by_user or name`, which is the order Home Assistant itself displays them in.
+  # Renaming a device writes name_by_user and leaves name as the integration registered it, so sending
+  # `name` alone meant every screen on the device showed a name its owner had already replaced - and it
+  # is the only route that name has. The firmware cannot work it out: App.get_friendly_name() is the
+  # `friendly_name` substitution with the MAC suffix that name_add_mac_suffix appends, so it is
+  # "Satellite1 c5ac00" however the device is labelled in the app people actually use.
+  #
+  # `dev` carries every FutureProofHomes device with its model, not only Satellite1s. The model is
+  # what separates products - a Nexus registers through a config entry with no MAC connection, no
+  # software version and one entity - so filtering on the absence of a MAC would key on an accident
+  # of how an integration registers itself. The frontend renders the models it understands, which
+  # makes recognising another product later a change there rather than here, and means an unknown
+  # one appears in the payload the day Home Assistant learns about it. One row is dropped: a device
+  # carrying a MAC that one of the esphome integration's own devices also carries is another
+  # integration's copy of a Satellite1 (one device per config entry since Home Assistant 2026.8),
+  # and keeping it would list the same speaker twice in the switcher.
+  #
+  # The URL and availability fields exist for the device switcher, which turns each row into a jump.
+  # The URL is
+  # `configuration_url` - the address behind Home Assistant's own "Visit device" link, which the
+  # ESPHome integration builds from the host and port it actually connects on - because the browser
+  # has no other way to an address: mDNS browsing from a page is not a thing, and the payload's MAC
+  # is not routable. On a peer running older firmware it points at whatever that firmware served
+  # (the radar tuner, or nothing), which is exactly what "Visit device" would do; sending it anyway
+  # keeps the choice of what to render in the frontend. The availability flag is Home Assistant's
+  # own view - a device counts as up while any of its device-backed entities holds a real state - and
+  # it is here because the browser cannot probe a peer itself: Basic/Digest credentials are scoped per
+  # origin and a cross-origin probe dies on the preflight.
+  #
+  # "Device-backed" is a whitelist of domains, and it exists because the naive test - any entity not
+  # `unavailable` - kept a powered-off Satellite1 wearing a green dot indefinitely. A device's entity
+  # list is not all backed by the device: the update entity is answered by the ESPHome dashboard, and
+  # the Assistant/Wake word selects live in Home Assistant's own pipeline store, so both hold state
+  # while the device is off the network (excluding just those two was tried and still read a dead
+  # device as up). The whitelisted domains all derive from the integration's device-bound entity,
+  # which goes `unavailable` the moment the API connection drops - and every Satellite1 has several
+  # of them holding real states while online. `unknown` is rejected along with `unavailable` so a
+  # sensor that has not reported yet cannot vouch for anything. The flag can misread a non-Satellite1
+  # FutureProofHomes device (a Nexus is conversation/ai_task entities, none whitelisted), which is
+  # acceptable: the switcher only renders Satellite1 models. An int, never a boolean, for the
+  # literal_eval reason above.
+  #
+  # The three fields after the password are the switcher's variant labels (September 2026):
+  # transport, radar model, presence. Transport is 'e'/'w'/'' read off the prefix of the device's
+  # own "Network Status" text sensor ("Eth: ..." / "WiFi: ..." - see common/ethernet.yaml and
+  # common/wifi_improv.yaml), not off which firmware image is installed: the planned unified build
+  # picks its transport at boot, so the sensor's runtime claim is the only one that stays true.
+  # Radar is 2450/2410/0 and has to be read from two places because the builds disagree on where
+  # they say it: the pinned images stamp "+ld2450"/"+ld2410" into the project version (the
+  # sw_version already in this row) and delete the auto-detect sensor, while the auto-detect build
+  # carries a bare version and publishes what it found on the UART as "Radar Detected"
+  # ("LD2450"/"LD2410"/"None"). Both are folded into one lowercase haystack and searched. Presence
+  # is the state of the device's presence binary sensor - "Presence" on pinned builds,
+  # runtime-registered "Room Presence" on auto-detect ones, both matched by a `presence` search over
+  # binary_sensor entities - 1 for on, 0 for off/absent/no radar (the radar field already says which
+  # of those it is). It is a snapshot, not a subscription: the app re-syncs this payload while the
+  # switcher sheet is open, so the label lights within a poll of someone entering the room. Ints and
+  # short strings, never booleans, for the literal_eval reason above; about ten bytes per device.
+  #
+  # The last field is the peer's current IP, parsed off the same "Network Status" sensor the
+  # transport letter reads ("WiFi: 192.168.4.31" / "Eth: 192.168.4.31" + a second line). It exists
+  # because configuration_url is only as routable as the host Home Assistant connects on: a peer
+  # added to HA by its .local hostname carries a .local configuration_url, which is a dead end for
+  # every browser on a network that does not resolve mDNS - the switcher's jump and the tuner's
+  # peer-mute both died against it. With the IP in the row, the frontend substitutes it whenever
+  # the URL's host is not an IP literal (lib/device.js peerOrigin). Empty when the sensor is absent
+  # (older peer firmware) or disconnected, and the frontend then behaves exactly as before.
+  #
+  # `asst` is which assistant answers which wake word, and it is the one part of this payload that
+  # describes settings Home Assistant owns rather than facts it happens to know.
+  #
+  # Home Assistant's ESPHome integration creates two slots for every voice satellite, each pairing a
+  # wake word with a pipeline: the four selects shown on the device page as "Wake word"/"Assistant" and
+  # "Wake word 2"/"Assistant 2". When a wake word fires, the device reports its name, and
+  # homeassistant/components/esphome/assist_satellite.py walks the wake word selects comparing each
+  # one's state to that name; the first match decides which slot's pipeline runs, and no match falls
+  # back to slot one. So the mapping lives entirely on Home Assistant's side, which is why it has to
+  # come through here rather than out of /api/sat1/state - these four are not this device's entities.
+  #
+  # They are found by the option values `preferred` and `no_wake_word` rather than by name. Those are
+  # internal constants that Home Assistant only translates for display, so the match survives a rename
+  # and a non-English installation, where matching on "Assistant" would survive neither. The slots are
+  # then told apart by the `_2` suffix on the entity id, and if that does not produce exactly one of
+  # each the whole block is sent empty and the app hides the control - a wrong pairing would quietly
+  # route a wake word to the other slot's assistant, so guessing is worse than not offering it.
+  #
+  # The suffix is the weakest link here and it was worth testing rather than assuming. On this
+  # installation one device's slots do not even share a prefix - `satellite1_d095b4_wake_word` beside
+  # `satellite1_master_bedroom_wake_word_2`, because the second slot's entities were created after the
+  # device was renamed - so anything keyed on a common prefix would already be broken.
+  #
+  # `fsd` is the fifth select of the same family: Home Assistant's "Finished speaking detection",
+  # which tunes how much trailing silence its pipeline VAD wants before deciding the speaker is done.
+  # Found the same way, by the internal option value `aggressive` - unique among this device's
+  # selects today - and sent as [entity_id, state] only when exactly one select matches, else an
+  # empty list and the app hides the control (the same guessing-is-worse-than-not-offering rule as
+  # `asst`). The option list is not sent: the three values are HA constants the app labels itself.
+  #
+  # `o` is the customer's own pipelines, which Home Assistant rebuilds from its pipeline store whenever
+  # one is added or renamed, so nothing here is fixed at build time. `preferred` is dropped from the
+  # list because the frontend has to give it a label of its own anyway.
+  #
+  # Sorted here rather than in the app, so it costs no bundle bytes, and re-sorted rather than kept in the
+  # order it arrives in. Home Assistant builds its own list with Python's `sorted`, which is case
+  # sensitive and so puts every capitalised name ahead of every lowercase one - a pipeline called `ollama`
+  # would sit after `OllamaBradStudio` rather than beside it. Jinja's `sort` is case-insensitive by
+  # default, so `case_sensitive=false` is there to say which behaviour is being relied on, not to switch
+  # it on. Both were rendered against a live installation to confirm the filter is one the template
+  # sandbox permits - `list.append` is not, so being accepted is not a given.
+  #
+  # Requires Home Assistant 2025.10, which is where the second slot arrived, and that is not a new
+  # floor: this whole file already needs 2025.12 for action replies.
+  #
+  # `cv` is every conversation agent Home Assistant has, as [entity_id, name] sorted by name: what
+  # the Home page's typed messages (common/web_ui_assist.yaml) match a pipeline's name against, and
+  # the choices when it asks. Typed messages cannot go through a pipeline, and conversation.process
+  # takes an agent, but nothing a template can read maps a pipeline to its agent.
+  #
+  # Areas with no eligible player are dropped rather than sent empty: the frontend has nothing to
+  # offer for them, and on the installation above that is 11 areas of the 22.
+  #
+  # The size cap is enforced here, on Home Assistant's side. Paging removed the reason it originally
+  # existed - an incoming message larger than MAX_MESSAGE_SIZE (32768 on ESP32, api_frame_helper.h:31)
+  # does not arrive truncated but drops the connection, and since this syncs on reconnect an
+  # installation too large to fit would loop - and no page comes near that now.
+  #
+  # It is kept as a bound on the reassembled document. An installation needing more than 24000 bytes
+  # of areas has an area picker that has stopped being usable as one, and a truncated list is better
+  # than a list nobody can scroll. Areas are added while they fit and `t` says some were left out;
+  # the frontend falls back to the manual entity id field, which it needs regardless - only 38 of
+  # 104 media players on the test installation were in any area at all.
+  #
+  # Every value is a string or an int, never a boolean or none, and that is deliberate: Home Assistant
+  # puts the rendered result through literal_eval, which parses a JSON object into a dict but raises
+  # on `true` or `null` and hands back the raw string instead. Keeping booleans out makes which of
+  # those two happens a property of this template rather than of a customer's speaker names. The
+  # device accepts either form anyway.
+  # The `ma` block is the media footer's discovery: `e` this device's own Music Assistant player,
+  # `f` the favorite button the MA integration creates beside it (pressing that button is how "like
+  # this track" works), `c` every *other* MA player that supports grouping, as join candidates with
+  # display names. It rides this payload rather than the frequent members sync in
+  # common/web_ui_media.yaml because all three change about as often as the area tree does, and the
+  # paging and size-cap machinery here already exist.
+  #
+  # The key is two-stage, and both stages were verified against source and a live installation
+  # rather than guessed. The MA player_id for a Sendspin player was the client id, which ESPHome
+  # hubs up to 2026.9 set to this device's MAC; since ESPHome 2026.10 the client id is derived from
+  # the device's keypair (sendspin-cpp) and the MAC is nowhere in it. What Home Assistant's MA
+  # integration puts in the device identifier is MA's *user-facing* player id, and on installations
+  # with MA's universal-player layer that is "up" plus eight random hex digits (mint_player_id in
+  # universal_player/provider.py). Older ids do embed the MAC ("upe4b0639109d8"), so stage one tests
+  # containment - case folded, separators stripped, on both identifiers and connections - and
+  # catches those installs exactly; everything newer lands on stage two.
+  #
+  # Stage two is the name, read off this device's own registry entry (self_area_jinja's `ns.dev`,
+  # so it works whether or not the device is assigned to an area): a Sendspin player enters MA named
+  # by its hello, which is this device's friendly name, and both renames (HA's name_by_user, MA's
+  # player name) are the same person naming the same speaker. Verified on the live install, where
+  # "Dev12 Satellite1" appears on both sides while the identifier is random. A device whose two
+  # names have drifted apart discovers nothing and the payload says so with an empty `e` - the app
+  # then offers these features through the direct MA connection instead.
+  web_ui_ha_jinja: >-
+    ${self_area_jinja}
+    {% set ma = integration_entities('music_assistant') %}
+    {% set hsonos = integration_entities('sonos') + integration_entities('sonos_cloud') %}
+    {% set my = mac | lower | replace(':', '') %}
+    {% set out = namespace(areas=[], rows=[], dev=[], loose=[], me='', fav='', cand=[]) %}
+    {% for e in ma | select('match', 'media_player\.') %}
+      {% set d = device_id(e) %}
+      {% if not out.me and d and (
+            (device_attr(d, 'identifiers') | map(attribute=1) | map('string') | map('lower')
+             | map('replace', ':', '') | map('replace', '-', '')
+             | select('search', my) | list | count > 0)
+            or (device_attr(d, 'connections') | map(attribute=1) | map('string') | map('lower')
+                | map('replace', ':', '') | map('replace', '-', '')
+                | select('search', my) | list | count > 0)) %}
+        {% set out.me = e %}
+        {% set out.fav = device_entities(d) | select('match', 'button\.') | first | default('') %}
+      {% elif state_attr(e, 'supported_features') is not none
+              and state_attr(e, 'supported_features') | int | bitwise_and(524288) %}
+        {% set out.cand = out.cand + [[e, state_attr(e, 'friendly_name') or e]] %}
+      {% endif %}
+    {% endfor %}
+    {% for a in areas() %}
+      {% set out.rows = [] %}
+      {% for e in area_entities(a) | select('match', 'media_player\.')
+                  | reject('in', ma) %}
+        {% if not state_attr(e, 'restored') %}
+        {% set f = state_attr(e, 'supported_features') %}
+        {% set d = device_id(e) %}
+        ${peer_av_entity_jinja}
+        {% set out.rows = out.rows + [[e, state_attr(e, 'friendly_name') or e,
+             (4 if e in mine else 0) +
+             (3 if f is none else (1 if f | int | bitwise_and(512) else 0)
+                                + (2 if f | int | bitwise_and(4) else 0)) +
+             (8 if e in hsonos or av | count > 0
+              else 16 if (not d or device_attr(d, 'manufacturer') != 'FutureProofHomes')
+                         and (f is none or f | int | bitwise_and(4))
+              else 0),
+             0 if states(e) in ['unavailable', 'unknown'] else 1]] %}
+        {% endif %}
+      {% endfor %}
+      {% if out.rows | count > 0 %}
+        {% set out.areas = out.areas + [{'i': a, 'n': area_name(a), 'p': out.rows}] %}
+      {% endif %}
+    {% endfor %}
+    {% set assigned = areas() | map('area_entities') | sum(start=[])
+                      | select('match', 'media_player\.') | list %}
+    {% for e in states.media_player | map(attribute='entity_id')
+                | reject('in', ma) | reject('in', assigned) %}
+      {% if not state_attr(e, 'restored') %}
+      {% set f = state_attr(e, 'supported_features') %}
+      {% set d = device_id(e) %}
+      ${peer_av_entity_jinja}
+      {% set out.loose = out.loose + [[e, state_attr(e, 'friendly_name') or e,
+           (4 if e in mine else 0) +
+           (3 if f is none else (1 if f | int | bitwise_and(512) else 0)
+                              + (2 if f | int | bitwise_and(4) else 0)) +
+           (8 if e in hsonos or av | count > 0
+            else 16 if (not d or device_attr(d, 'manufacturer') != 'FutureProofHomes')
+                       and (f is none or f | int | bitwise_and(4))
+            else 0),
+           0 if states(e) in ['unavailable', 'unknown'] else 1]] %}
+      {% endif %}
+    {% endfor %}
+    {% set em = namespace(m=[]) %}
+    {% for d in esp_devs %}
+      {% set em.m = em.m + (device_attr(d, 'connections')
+                            | selectattr(0, 'eq', 'mac') | map(attribute=1) | list) %}
+    {% endfor %}
+    {% for a in areas() %}
+      {% for d in area_devices(a) %}
+        {% set macs = device_attr(d, 'connections')
+                      | selectattr(0, 'eq', 'mac') | map(attribute=1) | list %}
+        {% if device_attr(d, 'manufacturer') == 'FutureProofHomes'
+              and (d in esp_devs or not macs | select('in', em.m) | list) %}
+          {% set live = expand(device_entities(d)
+                        | select('match', '(sensor|binary_sensor|switch|number|light|media_player|assist_satellite|event)\.')
+                        | list)
+                        | map(attribute='state')
+                        | reject('in', ['unavailable', 'unknown']) | list %}
+          {# The peer's Web UI Password sensor, for the switcher's silent cross-sign-in: the app
+             runs a challenge-response login against the peer before jumping, so moving between
+             devices never shows a login page. Carrying it here adds no exposure that did not
+             already exist - the sensor is deliberately visible in Home Assistant (it is how a
+             customer finds a generated password at all), so anyone who can read this payload could
+             already read every device's password from HA itself. An empty string on devices
+             running older firmware simply makes the jump land on their normal page. #}
+          {% set pw = device_entities(d) | select('search', 'web_ui_password') | first | default('') %}
+          {# The variant labels, per the field comment above: transport off the Network Status
+             prefix, radar from the sw_version suffix or the auto-detect sensor, presence from the
+             presence binary sensor. Each falls to its "unknown" value ('', 0, 0) on a device that
+             does not publish the source - which is every peer on older firmware. #}
+          {% set net = device_entities(d) | select('search', 'network_status') | first | default('') %}
+          {% set nst = states(net) if net else '' %}
+          {% set rdet = device_entities(d) | select('search', 'radar_detected') | first | default('') %}
+          {% set rsig = ((device_attr(d, 'sw_version') or '') ~ ' ' ~ (states(rdet) if rdet else '')) | lower %}
+          {% set pres = device_entities(d) | select('match', 'binary_sensor\.')
+                        | select('search', 'presence') | first | default('') %}
+          {% set out.dev = out.dev + [[device_attr(d, 'model'),
+                                       device_attr(d, 'name_by_user') or device_attr(d, 'name'),
+                                       area_name(a),
+                                       macs | first if macs else '',
+                                       device_attr(d, 'sw_version') or '',
+                                       device_attr(d, 'configuration_url') or '',
+                                       1 if live | count > 0 else 0,
+                                       states(pw) if pw and states(pw) not in ['unavailable', 'unknown'] else '',
+                                       'e' if nst.startswith('Eth') else ('w' if nst.startswith('WiFi') else ''),
+                                       2450 if 'ld2450' in rsig else (2410 if 'ld2410' in rsig else 0),
+                                       1 if pres and states(pres) == 'on' else 0,
+                                       (nst.split(': ', 1)[1].split() | first | default('')) if ': ' in nst else '']] %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if not out.me %}
+      {% set sn = namespace(n=((device_attr(ns.dev, 'name_by_user')
+                                or device_attr(ns.dev, 'name')) or '') | lower | trim
+                              if ns.dev else '') %}
+      {% if sn.n %}
+        {% for c in out.cand %}
+          {% if not out.me and (c[1] | lower | trim) == sn.n %}
+            {% set out.me = c[0] %}
+            {% set fd = device_id(c[0]) %}
+            {% set out.fav = (device_entities(fd) | select('match', 'button\.') | first | default('')) if fd else '' %}
+          {% endif %}
+        {% endfor %}
+        {% if out.me %}
+          {% set keepc = namespace(c=[]) %}
+          {% for c in out.cand %}
+            {% if c[0] != out.me %}{% set keepc.c = keepc.c + [c] %}{% endif %}
+          {% endfor %}
+          {% set out.cand = keepc.c %}
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    {% set sl = namespace(p=[], w=[], f=[]) %}
+    {% for e in mine | select('match', 'select\.') %}
+      {% set o = state_attr(e, 'options') or [] %}
+      {% if 'preferred' in o %}{% set sl.p = sl.p + [e] %}{% endif %}
+      {% if 'no_wake_word' in o %}{% set sl.w = sl.w + [e] %}{% endif %}
+      {% if 'aggressive' in o %}{% set sl.f = sl.f + [e] %}{% endif %}
+    {% endfor %}
+    {% set p1 = sl.p | reject('search', '_2$') | list %}
+    {% set p2 = sl.p | select('search', '_2$') | list %}
+    {% set w1 = sl.w | reject('search', '_2$') | list %}
+    {% set w2 = sl.w | select('search', '_2$') | list %}
+    {% set asst = {'o': (state_attr(p1 | first, 'options') or []) | reject('eq', 'preferred')
+                        | sort(case_sensitive=false) | list,
+                   's': [[w1 | first, states(w1 | first), p1 | first, states(p1 | first)],
+                         [w2 | first, states(w2 | first), p2 | first, states(p2 | first)]]}
+                  if p1 | count == 1 and p2 | count == 1 and w1 | count == 1 and w2 | count == 1
+                  else {} %}
+    {% set fsd = [sl.f | first, states(sl.f | first)] if sl.f | count == 1 else [] %}
+    {% set cvn = namespace(l=[]) %}
+    {% for s in states.conversation | sort(attribute='name', case_sensitive=false) %}
+      {% set cvn.l = cvn.l + [[s.entity_id, s.name]] %}
+    {% endfor %}
+    {% set lim = 24000 - (out.dev | to_json | length) - (out.loose | to_json | length)
+                       - (asst | to_json | length) - (fsd | to_json | length)
+                       - (cvn.l | to_json | length) - (out.cand | to_json | length) %}
+    {% set keep = namespace(a=[], n=0) %}
+    {% for ar in out.areas %}
+      {% set sz = (ar | to_json | length) + 1 %}
+      {% if keep.n + sz < lim %}
+        {% set keep.a = keep.a + [ar] %}
+        {% set keep.n = keep.n + sz %}
+      {% endif %}
+    {% endfor %}
+    {% set P = namespace(l=['{"area":' ~ ((area_name(ns.area) if ns.area else '') | to_json)
+                            ~ ',"aid":' ~ ((ns.area if ns.area else '') | to_json)
+                            ~ ',"t":' ~ (1 if keep.a | count < out.areas | count else 0)
+                            ~ ',"asst":' ~ (asst | to_json)
+                            ~ ',"fsd":' ~ (fsd | to_json)
+                            ~ ',"cv":' ~ (cvn.l | to_json)
+                            ~ ',"dev":[']) %}
+    {% for d in out.dev %}
+      {% set P.l = P.l + [(d | to_json) ~ ('' if loop.last else ',')] %}
+    {% endfor %}
+    {% set P.l = P.l + ['],"ma":{"e":' ~ (out.me | to_json) ~ ',"f":' ~ (out.fav | to_json)
+                        ~ ',"c":['] %}
+    {% for e in out.cand %}
+      {% set P.l = P.l + [(e | to_json) ~ ('' if loop.last else ',')] %}
+    {% endfor %}
+    {% set P.l = P.l + [']},"loose":['] %}
+    {% for e in out.loose %}
+      {% set P.l = P.l + [(e | to_json) ~ ('' if loop.last else ',')] %}
+    {% endfor %}
+    {% set P.l = P.l + ['],"areas":['] %}
+    {% for a in keep.a %}
+      {% set P.l = P.l + [(a | to_json) ~ ('' if loop.last else ',')] %}
+    {% endfor %}
+    {% set P.l = P.l + [']}'] %}
+    {% set S = namespace(n=0, at=0, buf='', last=0) %}
+    {% for p in P.l %}
+      {% if S.n > 0 and S.n + (p | length) > ${web_ui_ha_page_bytes} %}
+        {% set S.at = S.at + 1 %}
+        {% set S.n = 0 %}
+      {% endif %}
+      {% set S.n = S.n + (p | length) %}
+      {% if S.at == pg %}{% set S.buf = S.buf ~ p %}{% endif %}
+      {% set S.last = S.at %}
+    {% endfor %}
+    {{ {'m': 1 if pg < S.last else 0, 'd': S.buf} | to_json }}
+
+  # Nothing has ever recorded statistics under this id, so asking for them reads nothing and returns
+  # an empty result rather than an error. Named here because rung 1's comment explains it.
+  web_ui_ha_probe_statistic: "sensor.satellite1_web_ui_probe"
+
+  # Appends one page to the component's PSRAM staging buffer and records whether another follows.
+  # Each rung runs this and then commits or asks for the next page, which is the only part that
+  # differs between them.
+  #
+  # Never a std::string, and that is the whole point of the shape. This used to be
+  # `serializeJson(captured, payload)` into one, which put several kilobytes on the internal heap - and
+  # with exceptions compiled out, an allocation that cannot find a contiguous block that size does not
+  # fail, it calls abort(). On a wifi build, where the WiFi driver's buffers leave the largest free block
+  # around 7KB, that rebooted the device on the sync itself. Staging into PSRAM means the bytes go from
+  # the API message straight to the buffer that serves them and nowhere else.
+  #
+  # `d` is read as a const char * rather than copied out, so the only move the bytes make is the
+  # memcpy into PSRAM. ArduinoJson has already unescaped it in place inside the API message.
+  #
+  # The test is on `d` being a string, not on the reply being an object: the trigger is
+  # Trigger<JsonObjectConst, ...> (homeassistant_service.h:158), and is<JsonObject>() is never true
+  # for a const variant.
+  #
+  # A page that does not arrive abandons the sync rather than committing - a document missing a
+  # slice out of its middle is not JSON - and the previous payload keeps being served with its real
+  # age.
+  #
+  # This lives in YAML rather than in the component because ArduinoJson is only compiled in when
+  # something in the config uses capture_response - which is exactly this file - and a lambda is part
+  # of main.cpp, where it always is.
+  web_ui_ha_page_lambda: >-
+    auto captured = response["response"];
+    auto ha_frag = captured["d"];
+    const char *ha_src = ha_frag.is<const char *>() ? ha_frag.as<const char *>() : nullptr;
+    if (ha_src == nullptr) {
+      ESP_LOGW("web_ui", "Home Assistant page %d carried no fragment; sync abandoned",
+               id(web_ui_ha_page));
+      id(web_ui_ha_more) = -1;
+    } else {
+      size_t ha_len = strlen(ha_src);
+      char *ha_dst = id(web_ui_app)->stage_ha_page(ha_len);
+      if (ha_dst == nullptr) {
+        id(web_ui_ha_more) = -1;
+      } else {
+        memcpy(ha_dst, ha_src, ha_len);
+        id(web_ui_ha_more) = captured["m"] | 0;
+      }
+    }
+
+  # Writes the page number the next call asks for into the template, in place.
+  #
+  # Two characters overwritten rather than the string rebuilt: the minified Jinja is about 7.7KB,
+  # and assembling a fresh copy per page would put that on the internal heap once per call - the
+  # cost paging exists to avoid. The offset is found once at boot.
+  #
+  # Padded with a space, never a zero. Jinja's integer lexer follows Python 3, where a leading zero
+  # on a decimal literal is a syntax error, and the template renders with strict=True - so `01`
+  # through `09` would fail the action call outright.
+  web_ui_ha_seek_lambda: >-
+    auto &tpl = id(web_ui_ha_template);
+    int at = id(web_ui_ha_page_offset);
+    if (at > 0 && static_cast<size_t>(at) + 1 < tpl.size()) {
+      int tens = (id(web_ui_ha_page) / 10) % 10;
+      tpl[at] = tens == 0 ? ' ' : static_cast<char>('0' + tens);
+      tpl[at + 1] = static_cast<char>('0' + id(web_ui_ha_page) % 10);
+    }
+
+globals:
+  # The response template, with this device's MAC already in the text and its whitespace minified,
+  # built once.
+  #
+  # A global rather than a literal in each rung's lambda: the minified Jinja is about 7.7KB, and
+  # pasting it into every rung would put that many copies in flash to no purpose. Built at boot
+  # because the MAC is the only runtime part and it never changes.
+  #
+  # PSRAM-backed rather than a plain std::string, which would hold those ~7.7KB on the internal
+  # heap for the life of the process for something read once per sync. RAMAllocator falls back to
+  # internal on a PSRAM-less board.
+  - id: web_ui_ha_template
+    type: std::basic_string<char, std::char_traits<char>, esphome::RAMAllocator<char>>
+    restore_value: no
+
+  # Which rung of the ladder produced the payload, for the Diagnostics page and the frontend's
+  # explanation of its own degraded state.
+  #
+  #   0  nothing asked yet                2  conversation.process
+  #   1  recorder.get_statistics         -1  both refused
+  #
+  # A sync always restarts at rung 1 rather than resuming from this value. A refused rung costs one
+  # round trip to something that does nothing and syncs are rare, so this records what worked rather
+  # than deciding what to try.
+  #
+  # Within a sync it does steer: once a rung has answered page 0, every page after it goes to the
+  # same rung rather than re-probing from the top.
+  - id: web_ui_ha_rung
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  # Which page the next call asks for, and where in web_ui_ha_template its two digits live.
+  - id: web_ui_ha_page
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  - id: web_ui_ha_page_offset
+    type: int
+    restore_value: no
+    initial_value: '-1'
+
+  # What the last page said about the one after it: 1 another follows, 0 that was the last, -1 the
+  # sync failed partway and what is staged must not be committed.
+  - id: web_ui_ha_more
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  # True from the moment a sync fires rung 1 until any rung answers or errors. What the silence
+  # watchdog in web_ui_ha_sync reads: a blocked actions checkbox makes Home Assistant drop the call
+  # without replying - no on_success, no on_error, and ESPHome never times a pending response out -
+  # so without this flag the ladder hung at rung 0 forever and the web app's onboarding splash never
+  # learned it was blocked (found on a live test device, September 18 2026). A flag rather than
+  # reading web_ui_ha_rung, because the rung records what last *worked* and survives across syncs -
+  # a checkbox unticked mid-session leaves it at 1.
+  - id: web_ui_ha_awaiting
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+esphome:
+  on_boot:
+    # 600 matches the block in common/web_ui.yaml: after globals restore, before anything serves a
+    # request. Nothing reads this until Home Assistant connects, so the priority only has to be
+    # early enough to be certain.
+    - priority: 600.0
+      then:
+        - lambda: |-
+            // A raw string literal, so the Jinja can carry quotes, backslashes and newlines without
+            // any of it being escaped for C++. The delimiter has to be something the template cannot
+            // contain, which )JINJA" is.
+            //
+            // assign/append rather than operator+, which would build the whole template in an
+            // internal-heap std::string temporary just to copy it out again.
+            //
+            // The head and the body are separate literals because they get different treatment. The
+            // body goes through append_minified_jinja - the readable YAML source carries about 2.3KB
+            // of indentation and Jinja comments, and every byte of it would otherwise be re-sent to
+            // Home Assistant per page AND pinned for the life of the connection in the API server's
+            // shared write buffer, which grows to the largest message it ever encodes and never
+            // shrinks (measured: 9,937 bytes readable, 7,673 minified). The head is appended
+            // verbatim, because `{% set pg =  0 %}` carries the two-character page slot the seek
+            // lambda overwrites in place - minifying it would collapse the slot.
+            //
+            // The minifier's safety contract (no Jinja string literal with consecutive whitespace,
+            // none containing `{#`) holds for this template and is what a change to the Jinja must
+            // preserve - see append_minified_jinja's comment in satellite1_web_ui.h.
+            auto &tpl = id(web_ui_ha_template);
+            static const char JINJA_HEAD_TAIL[] = R"JINJA(' %}{% set pg =  0 %})JINJA";
+            static const char JINJA_BODY[] = R"JINJA(${web_ui_ha_jinja})JINJA";
+            tpl.reserve(strlen("{% set mac = '") + 17 + sizeof(JINJA_HEAD_TAIL) + sizeof(JINJA_BODY));
+            tpl.assign("{% set mac = '");
+            tpl.append(esphome::get_mac_address_pretty().c_str());
+            tpl.append(JINJA_HEAD_TAIL);
+            esphome::satellite1_web_ui::append_minified_jinja(tpl, JINJA_BODY, sizeof(JINJA_BODY) - 1);
+            // The reserve above sized for the unminified body; hand the ~2KB difference back.
+            tpl.shrink_to_fit();
+
+            // Where those two digits ended up, so each call can overwrite them without rebuilding
+            // the string. Searched rather than computed, because the MAC ahead of them is not a
+            // fixed width.
+            static const char *const PG = "{% set pg = ";
+            size_t at = tpl.find(PG);
+            id(web_ui_ha_page_offset) = at == tpl.npos ? -1 : static_cast<int>(at + strlen(PG));
+
+script:
+  # Home Assistant registers its action-call handler partway through its own connect sequence, and a
+  # call that arrives first is dropped silently - the same 5s of slack ha_action_probe takes, for the
+  # same reason. restart, so a reconnect during the wait does not leave two syncs queued.
+  - id: web_ui_ha_sync_on_connect
+    mode: restart
+    then:
+      - delay: 5s
+      - script.execute: web_ui_ha_sync
+
+  # Asks Home Assistant for the area, player and device tree.
+  #
+  # capture_response needs an action that supports responses, or return_response=True raises before
+  # anything is rendered. The action's own answer is then thrown away, because Home Assistant renders
+  # response_template itself with the full template environment in scope. So the action is a key
+  # rather than a query, and the only things that matter about it are that it cannot fail and that it
+  # changes nothing.
+  - id: web_ui_ha_sync
+    mode: restart
+    then:
+      - if:
+          condition:
+            and:
+              - api.connected:
+              # Before 2025.12 Home Assistant answers no action call at all, so every rung would be a
+              # silence and the ladder would conclude something false. common/tts_routing.yaml sets
+              # this from the version on the connect handshake.
+              - lambda: 'return id(ha_supports_action_replies);'
+          then:
+            - lambda: |-
+                id(web_ui_app)->begin_ha_pages();
+                id(web_ui_ha_page) = 0;
+                id(web_ui_ha_more) = 0;
+                id(web_ui_ha_awaiting) = true;
+            - script.execute: web_ui_ha_rung_1
+            # The silence watchdog. A blocked actions checkbox drops both rungs' calls without any
+            # reply, so the error path below this ladder never runs on the failure it was written
+            # for. Ten seconds covers the honest slow cases - rung 1 erroring into rung 2, and rung
+            # 2's ~3s round trip - and mirrors ha_action_probe's pattern in common/tts_routing.yaml.
+            # `restart` on this script means a refresh mid-wait re-arms it rather than stacking two.
+            - delay: 10s
+            - if:
+                condition:
+                  lambda: 'return id(web_ui_ha_awaiting) && id(api_id).is_connected();'
+                then:
+                  - lambda: |-
+                      id(web_ui_ha_awaiting) = false;
+                      id(web_ui_ha_rung) = -1;
+                      id(web_ui_app)->set_ha_failed();
+                      ESP_LOGW("web_ui", "Home Assistant answered no action call within 10s - the "
+                                         "'Allow the device to perform Home Assistant actions' "
+                                         "checkbox is likely off. The web app has been told.");
+
+  # Runs after every page: asks for the next one on whichever rung answered, or finishes.
+  #
+  # The loop is driven by a flag the other end sets, so ${web_ui_ha_max_pages} bounds a template
+  # that never says `m: 0`. Reaching it means something is wrong rather than something is large, so
+  # it commits nothing - a document missing its tail is not JSON.
+  #
+  # Only `m: 0` commits. -1 is the page lambda reporting a page it could not stage, which leaves the
+  # previous payload in place with its real age.
+  - id: web_ui_ha_advance
+    then:
+      - if:
+          condition:
+            lambda: 'return id(web_ui_ha_more) == 1 && id(web_ui_ha_page) + 1 < ${web_ui_ha_max_pages};'
+          then:
+            - lambda: 'id(web_ui_ha_page) = id(web_ui_ha_page) + 1;'
+            - if:
+                condition:
+                  lambda: 'return id(web_ui_ha_rung) == 1;'
+                then:
+                  - script.execute: web_ui_ha_rung_1
+                else:
+                  - script.execute: web_ui_ha_rung_2
+          else:
+            - lambda: |-
+                if (id(web_ui_ha_more) == 1) {
+                  ESP_LOGW("web_ui", "Home Assistant payload had not ended after %d pages; discarded",
+                           ${web_ui_ha_max_pages});
+                } else if (id(web_ui_ha_more) == 0) {
+                  id(web_ui_app)->commit_ha_pages(id(web_ui_ha_rung));
+                }
+
+  # Rung 1. get_statistics is domain-level, so it needs no entity to exist, and aimed at a statistic
+  # id nothing has ever written it returns {"statistics": {}} with changed_states empty - it succeeds
+  # immediately having read nothing and changed nothing. Verified against a live installation, as was
+  # the coercion below: ESPHome sends every value as a string, and Home Assistant's schema puts
+  # statistic_ids and types through ensure_list, so neither needs to be sent as a list.
+  #
+  # recorder is not itself in default_config, but history and logbook both depend on it, so removing
+  # it takes deliberate effort. That is why it is rung 1 and not the floor.
+  - id: web_ui_ha_rung_1
+    then:
+      - lambda: |-
+          ${web_ui_ha_seek_lambda}
+      - homeassistant.action:
+          action: recorder.get_statistics
+          capture_response: true
+          data:
+            start_time: "1970-01-01 00:00:00"
+            statistic_ids: "${web_ui_ha_probe_statistic}"
+            period: day
+            types: mean
+          response_template: !lambda |-
+            // A transient internal-heap copy for the call's encode; the resident copy is in PSRAM.
+            return std::string(id(web_ui_ha_template).c_str(), id(web_ui_ha_template).size());
+          on_success:
+            - lambda: |-
+                ${web_ui_ha_page_lambda}
+                // Recorded per page rather than once at the end, because web_ui_ha_advance reads
+                // it to decide which rung to ask for the next page on.
+                id(web_ui_ha_rung) = 1;
+                // An answer arrived, so the silence watchdog in web_ui_ha_sync stands down.
+                id(web_ui_ha_awaiting) = false;
+            - script.execute: web_ui_ha_advance
+          on_error:
+            - script.execute: web_ui_ha_rung_2
+
+  # Rung 2, and the floor. assist_pipeline declares a hard dependency on conversation, so a Home
+  # Assistant that can run a Satellite1 at all has conversation.process, and it is domain-level -
+  # registered with async_register, so it needs no entity either. There is no rung 3: an entity-backed
+  # action needs a matching entity to exist, which is a weaker guarantee than this one, so anything
+  # behind this would be unreachable.
+  #
+  # Aimed at the built-in agent with text that matches no intent, so nothing runs and no cloud or LLM
+  # agent is billed. Unlike rung 1 this is not free - it updates the agent entity's state and writes a
+  # context, and took about three seconds on a live installation - which is the whole reason it is
+  # second.
+  - id: web_ui_ha_rung_2
+    then:
+      - lambda: |-
+          ${web_ui_ha_seek_lambda}
+      - homeassistant.action:
+          action: conversation.process
+          capture_response: true
+          data:
+            agent_id: conversation.home_assistant
+            text: "satellite1 web ui data layer probe"
+          response_template: !lambda |-
+            // A transient internal-heap copy for the call's encode; the resident copy is in PSRAM.
+            return std::string(id(web_ui_ha_template).c_str(), id(web_ui_ha_template).size());
+          on_success:
+            - lambda: |-
+                ${web_ui_ha_page_lambda}
+                id(web_ui_ha_rung) = 2;
+                // An answer arrived, so the silence watchdog in web_ui_ha_sync stands down.
+                id(web_ui_ha_awaiting) = false;
+            - script.execute: web_ui_ha_advance
+          on_error:
+            - lambda: |-
+                id(web_ui_ha_awaiting) = false;
+                id(web_ui_ha_rung) = -1;
+                id(web_ui_app)->set_ha_failed();
+                // Split across messages: the logger's tx_buffer_size defaults to 512 bytes.
+                ESP_LOGW("web_ui", "Home Assistant answered no action call, so the web app cannot "
+                                   "show areas, media players or other Satellite1s.");
+                ESP_LOGW("web_ui", "  Everything the device knows unaided still works. Check that "
+                                   "'Allow the device to perform Home Assistant actions' is ticked "
+                                   "in this device's ESPHome settings.");
+
+# Merged into the block in common/web_ui.yaml, which declares the component itself. Split across the
+# two files on purpose: that one is the web server and this one is the Home Assistant half, and the
+# script this points at is here.
+#
+# The endpoint behind this only records that someone asked; the component's loop() fires the trigger,
+# so the action call starts from the main loop. Several tabs opening at once collapse into one sync.
+satellite1_web_ui:
+  on_ha_refresh:
+    - script.execute: web_ui_ha_sync
+
+  # Moves one of the four selects behind `asst`, so the app can say which assistant answers which wake
+  # word. The component queues the request and fires this from the main loop, one write per iteration.
+  #
+  # No capture_response, so no on_success and no on_error: select.select_option returns nothing worth
+  # having, and asking for a response would make this need the 2025.12 reply support that the read path
+  # needs. The consequence is that the device never learns whether Home Assistant accepted the option,
+  # which is why the app resyncs afterwards and shows what came back rather than what it asked for.
+  #
+  # entity_id goes through data_template rather than data because only variables can carry a runtime
+  # value, and `{{ ent }}` renders a variable rather than interpolating text - so a pipeline name with a
+  # brace or a quote in it is a name, not a template.
+  #
+  # Deliberately no `delay:` and no condition on ha_actions_allowed. A delay would stall the queue, and
+  # an untickable "allow actions" box already breaks the read path far more visibly than this.
+  on_ha_select:
+    - homeassistant.action:
+        action: select.select_option
+        data_template:
+          entity_id: "{{ ent }}"
+          option: "{{ opt }}"
+        variables:
+          ent: !lambda 'return entity;'
+          opt: !lambda 'return option;'
+
+# The client test is the one ha_action_probe explains: only Home Assistant can answer an action call.
+#
+# The wait is inside web_ui_ha_sync_on_connect rather than here, and that is not a style choice. Every
+# package's on_client_connected is concatenated into one automation that runs its actions in sequence,
+# so a `delay:` at this level holds up every package merged after it - tts_routing waits 5s, which
+# already puts area_ducking's recover at about 10s. Handing off to a script returns immediately, so
+# this one waits 5s from the connection rather than 5s from whenever the queue reaches it, and it stops
+# adding to the pile for whatever is merged next.
+api:
+  on_client_connected:
+    - if:
+        condition:
+          lambda: 'return client_info.rfind("Home Assistant", 0) == 0;'
+        then:
+          - script.execute: web_ui_ha_sync_on_connect

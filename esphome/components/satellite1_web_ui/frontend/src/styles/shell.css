@@ -1,0 +1,119 @@
+/* The shell's states the design's mock never had to draw. */
+
+/* The notch insets, through variables so a Home Assistant ingress panel (index.html sets
+   data-embed pre-paint) can zero them: the embedding chrome already clears the status bar and home
+   indicator, and iOS propagates the insets into the iframe anyway, so honouring them there pays the
+   notch twice - a blank band the height of the status bar above the header (owner's companion-app
+   screenshots, September 2026). Served directly, the page runs full-bleed and the insets hold. */
+:root { --sat: env(safe-area-inset-top); --sab: env(safe-area-inset-bottom); }
+html[data-embed] { --sat: 0px; --sab: 0px; }
+
+/* An iOS Home Screen app is drawn under the status bar, but innerHeight, 100dvh and height:100% all
+   come out the top inset short of the screen (WebKit bugs 254868 and 301994), so a page sized by
+   them stops that far above the bottom with the page background showing beneath it. 100lvh still
+   measures the whole screen, and a root that tall makes iOS correct the others (measured on a
+   physical iPhone, get-bb/bb 2356aee). Standalone only: in a Safari tab lvh is the height with the
+   toolbars retracted, taller than what shows. */
+@media (display-mode: standalone) { html { height: 100lvh; } }
+
+/* If iOS still leaves the viewport short, index.html sets data-short. The home indicator then sits
+   in the strip below the page, so the bottom inset would only pad the media bar a second time, and
+   the background is the bar's so the strip reads as part of it. */
+html[data-short] { --sab: 0px; }
+html[data-short], html[data-short] body { background: var(--surface); }
+
+/* The header clears the status bar itself. app.css's last word on its padding is a flat 14px while
+   an earlier rule still adds the inset to its min-height, so on a notched iPhone the header grew by
+   the inset and centred its contents in that, leaving an empty band under the device chip.
+   Its controls are 44px, the smallest comfortable touch target (owner: they felt small, October
+   2026). The padding around them is trimmed to 6px for room on a phone; on a notched one the top
+   is the inset itself and no less, so no control reaches into the status bar, where a tap is
+   iOS's scroll-to-top. */
+.app > header { padding-top: max(6px, var(--sat)) !important; padding-bottom: 6px !important; min-height: 0 !important; }
+
+/* The header carries the theme color's tint like the nav (tokens.css --surface-orb); bits.tsx tints
+   the browser chrome above it to match (lib/theme.js chromeColor). */
+.app > header { background: var(--surface-orb) !important; transition: background-color var(--orb-ease) ease; }
+.app > header .header-left { min-height: 44px; }
+.app > header .device-chip { min-height: 44px !important; font-size: 14px !important; }
+.app > header .header-actions { gap: 12px !important; }
+.app > header .header-actions button { width: 44px !important; height: 44px !important; min-width: 44px !important; min-height: 44px !important; }
+.header-toast-pill { min-height: 44px; padding: 3px 3px 3px 12px; }
+.header-toast-pill .toast-x { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
+
+/* The sign-in screen's appearance toggle has no header to clear the status bar for it, so it takes
+   the insets itself: 20px from the corner, but never under the status bar or a landscape notch. */
+.auth-theme { top: max(20px, var(--sat)); right: max(20px, env(safe-area-inset-right)); }
+
+/* The nav grows to 60px from 640px (app.css) and every page's height subtracts --tabs-h, so the
+   variable has to grow with it or each page's last 8px sits under the nav. Above 1024px the nav is
+   gone and nothing subtracts it. */
+@media (min-width: 640px) and (max-width: 1023px) { .app { --tabs-h: 60px; } }
+
+/* The on-screen keyboard (lib/keyboard.js sets data-kb). The phone pans the page up under it rather
+   than resizing it, which carried the fixed nav and media bar up between the field and the keys
+   (owner's screenshot, October 2026), so both go while it is up and nothing makes room for them.
+   Home is also pinned to the strip the keyboard leaves - --vvt is how far the phone has panned the
+   page, --vvh how tall the strip is - so its message field sits on the keyboard; home.css lays the
+   page out in it. */
+@media (max-width: 1023px) {
+  html[data-kb] .app { --tabs-h: 0px; --mbar-h: 0px; --sab: 0px; }
+  html[data-kb] .app > .tabs, html[data-kb] .mbar { display: none !important; }
+  html[data-kb] .app:has(section.now-compact) { position: fixed !important; top: var(--vvt, 0px); left: 0; right: 0; height: var(--vvh, 100dvh) !important; }
+}
+
+/* The appearance menu (bits.tsx ThemeMenu), portaled and placed under its button. */
+.theme-menu { position: fixed; z-index: 500; min-width: 210px; padding: 6px; background: var(--pop-orb); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-pop); animation: menuIn .16s cubic-bezier(.2,.8,.2,1); transform-origin: top right; }
+@keyframes menuIn { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
+.theme-opt { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; background: transparent; color: var(--text); font-size: 15px; font-weight: 500; text-align: left; }
+.theme-opt span { flex: 1; display: flex; flex-direction: column; }
+.theme-opt small { color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 1px; }
+.theme-opt:hover, .theme-opt:focus-visible { background: var(--fill-hover); outline: none; }
+.theme-opt:active { background: var(--fill-press); }
+.theme-opt[aria-checked='true'] { color: var(--orb-ink); font-weight: 600; }
+.theme-tick { flex: none; }
+
+/* The boot splash from index.html, over everything until the app's first real screen removes it. */
+#splash { position: fixed; inset: 0; z-index: 1000; }
+
+/* The header dot is Home Assistant's connection; app.css paints it green with !important. Neutral
+   when disconnected rather than hidden, so the colour is the signal rather than its presence. */
+.app > header .device-chip .dot.off { background: var(--muted) !important; box-shadow: none !important; }
+.peer-list .offline .dot { background: var(--muted); box-shadow: none; }
+.peer-list a.nolink { cursor: default; }
+.device-sheet .dim { color: var(--muted); }
+
+.notice { cursor: pointer; }
+.notice.err { border-color: #ff6c88; }
+.notice.err b { color: #ff6c88; }
+.notice.archived { opacity: .55; }
+.notice-foot { text-align: center; color: var(--muted); font-size: 12px; margin: 14px 0 0; }
+
+/* VoiceTap's pending view */
+.voice-mode { font-size: 13px; line-height: 1.5; color: var(--text); margin: 6px auto 0; max-width: 320px; }
+.voice-mode.warn { color: #ffc45e; }
+.voice-hint { font-size: 12px; line-height: 1.5; color: var(--muted); margin: 0 auto 8px; max-width: 320px; }
+.challenge b.done { border-color: var(--orb-ctl); color: var(--orb-ink); opacity: .6; }
+
+/* The password form's Sign in. app.css gives .secondary the password field's own fill, so it read as
+   a second, disabled field in dark and all but vanished into the light page. Outlined in the orb's
+   ink, which orbTokens keeps AA on the page in both themes for any orb colour, it reads as a button
+   while staying a step below the filled VoiceTap one. */
+.auth-form .secondary { background: transparent; border: 1.5px solid var(--orb-ink); color: var(--orb-ink); min-height: 48px; font-size: 15px; font-weight: 600; }
+/* Where the password lives, on one line: not .voice-hint's 320px cap, and reaching 16px into the
+   screen's side padding, which centred text needs no alignment with, so the sentence fits a 375px
+   phone. Two balanced lines only on a screen narrower still. */
+.auth-stack > .voice-hint { max-width: none; margin: 14px -16px 8px; text-align: center; text-wrap: balance; }
+
+/* The Home Assistant gate. The card centres with margin rather than flex alignment so a tall
+   walk-through on a short screen scrolls instead of losing its top. */
+.ha-block-screen.gate { align-items: flex-start; overflow-y: auto; transition: opacity 300ms ease; }
+.ha-block-screen.gate > * { margin: auto; }
+.ha-block-screen.gate.out { opacity: 0; pointer-events: none; }
+.gate-wait { display: flex; flex-direction: column; align-items: center; }
+.gate-steps { text-align: left; font-size: 13px; line-height: 1.55; color: var(--text); margin: 0 0 6px; padding-left: 20px; list-style: decimal; display: flex; flex-direction: column; gap: 6px; }
+.fix-cog { width: 15px; height: 15px; display: inline-block; vertical-align: -3px; fill: currentColor; margin: 0 2px; }
+.gate-link { display: grid; place-items: center; text-decoration: none; }
+.gate-inline { padding: 0; font-size: inherit; }
+.gate-sub { margin: 4px 0 0; font-size: 12px; }
+.ha-block-card .wiz-wait { margin: 4px 0; }

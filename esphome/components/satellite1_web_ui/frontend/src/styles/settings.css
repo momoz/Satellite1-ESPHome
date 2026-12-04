@@ -1,0 +1,138 @@
+/* ===== Settings pages ===== */
+
+/* A fact past its warning or danger line: the heap, loop-time and chip-temperature thresholds set in
+   DeviceCard, src/components/DiagnosticsTab.tsx. */
+.dx-fact-v.t-warn { color: #fbbf24; }
+.dx-fact-v.t-err { color: #f87171; }
+[data-theme='light'] .dx-fact-v.t-warn { color: #b45309; }
+[data-theme='light'] .dx-fact-v.t-err { color: #dc2626; }
+
+/* The card title's disclosure button reads as the title; the whole head stays the touch target. */
+.dx-card-toggle { min-height: 0; padding: 0; margin: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dx-card-toggle:focus-visible { outline: 2px solid var(--orb-ink); outline-offset: 4px; border-radius: 4px; }
+
+/* A link inside a fact; the global 44px touch floor would stretch the fact. */
+.dx-fact-sub > a { min-height: 0; align-self: flex-start; }
+
+/* The page section is the scroll container, so a revealed card only needs breathing room. */
+.dx-tab .dx-card[id] { scroll-margin-top: 12px; }
+
+/* A tapped toast's destination: an outline that breathes twice and rests transparent - the owner's
+   "gentle fade in and out, not a sticky highlight". */
+@keyframes dxReveal {
+  0%, 100% { outline-color: transparent; }
+  20%, 40% { outline-color: var(--orb-ctl); }
+  55% { outline-color: transparent; }
+  75% { outline-color: var(--orb-ctl); }
+}
+.dx-reveal { outline: 2px solid transparent; outline-offset: 2px; animation: dxReveal 2.5s ease-in-out; }
+.dx-upd-row.dx-reveal { outline-offset: -2px; border-radius: 12px; }
+
+/* The offered release's notes (lib/notes.js): a reading column, so prose sizes and spacing rather
+   than the cards' dense 12-13px. Links are inline text here, out of reach of the 44px touch floor. */
+.dx-notes { padding: 16px 16px 18px; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
+.dx-notes > :first-child { margin-top: 0; }
+.dx-notes h3 { margin: 24px 0 8px; font-size: 15px; font-weight: 700; letter-spacing: -.01em; line-height: 1.3; }
+.dx-notes h4 { margin: 18px 0 6px; font-size: 14px; font-weight: 700; }
+.dx-notes h5 { margin: 16px 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.dx-notes p { margin: 0 0 12px; }
+.dx-notes ul, .dx-notes ol { margin: 0 0 12px; padding-left: 22px; list-style: disc; }
+.dx-notes ol { list-style: decimal; }
+.dx-notes li ul { list-style: circle; }
+.dx-notes li { margin: 5px 0; padding-left: 2px; }
+.dx-notes li > ul, .dx-notes li > ol { margin: 4px 0 0; }
+.dx-notes li::marker { color: var(--orb-ink); }
+.dx-notes ol > li::marker { font-weight: 600; font-variant-numeric: tabular-nums; }
+.dx-notes strong { font-weight: 650; }
+.dx-notes a { min-height: 0; color: var(--orb-ink); text-decoration: none; }
+.dx-notes a:hover { text-decoration: underline; }
+.dx-notes a.ref { color: var(--muted); font-variant-numeric: tabular-nums; }
+.dx-notes a.ref:hover { color: var(--orb-ink); }
+.dx-notes code { padding: 1px 5px; border-radius: 5px; background: var(--fill-hover); font-family: 'SF Mono','Fira Code',monospace; font-size: .86em; }
+.dx-notes a code { padding: 0; background: none; }
+.dx-notes pre { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-hover); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+.dx-notes pre code { padding: 0; background: none; font-size: inherit; }
+.dx-notes blockquote { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 3px solid var(--orb-a35); color: var(--muted); }
+.dx-notes hr { margin: 20px 0; border: 0; border-top: 1px solid var(--line); }
+.dx-notes img { display: block; max-width: 100%; height: auto; margin: 4px 0 12px; border-radius: 10px; }
+.dx-notes table { display: block; overflow-x: auto; margin: 0 0 12px; border-collapse: collapse; font-size: 13px; }
+.dx-notes th, .dx-notes td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.dx-notes .dx-notes-src { display: inline-block; margin-top: 6px; font-size: 12px; }
+
+/* The log line a toast pointed at. The panel is the offset origin the reveal centres it by. */
+.dx-log { position: relative; }
+.dx-log .dx-muted { padding: 0; }
+.dx-log-line.hl { background: var(--orb-a20); border-radius: 4px; outline: 2px solid transparent; animation: dxReveal 2.5s ease-in-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dx-reveal, .dx-log-line.hl { animation: none; outline: 2px solid var(--orb-ctl); }
+}
+
+/* CONFIG, magenta as in ESPHome's console: the dump_config tables, not a severity. */
+.dx-cfg { color: #e879f9; }
+[data-theme='light'] .dx-cfg { color: #a21caf; }
+
+/* The level chips, one per level. Lit is a filled dot on a tinted pill, unlit an empty ring on a bare
+   one, so on and off never rest on colour alone. The search shares the row and pushes the chips onto
+   their own line where both do not fit. */
+.dx-log-bar { flex-wrap: wrap; }
+.dx-log-bar .dx-log-search { flex: 1 1 200px; }
+.dx-log-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dx-log-chip { --c: var(--muted); display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.dx-log-chip::before { content: ''; flex: none; width: 8px; height: 8px; box-sizing: border-box; border: 1.5px solid var(--c); border-radius: 50%; }
+.dx-log-chip.on { border-color: color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--text); }
+.dx-log-chip.on::before { background: var(--c); }
+.dx-log-chip-n { font-weight: 500; font-variant-numeric: tabular-nums; opacity: .7; }
+.dx-log-more { display: block; margin: 2px auto 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.dx-log-chip[data-l='E'] { --c: #f87171; }
+.dx-log-chip[data-l='W'] { --c: #fbbf24; }
+.dx-log-chip[data-l='I'] { --c: #4ade80; }
+[data-theme='light'] .dx-log-chip[data-l='E'] { --c: #dc2626; }
+[data-theme='light'] .dx-log-chip[data-l='W'] { --c: #b45309; }
+[data-theme='light'] .dx-log-chip[data-l='I'] { --c: #16a34a; }
+
+/* A phone's message column beside the stamp, level and tag would be a dozen characters wide, so
+   there the message takes its own full-width line under them. */
+@media (max-width: 639px) {
+  .dx-log-line { flex-wrap: wrap; row-gap: 0; }
+  .dx-log-line + .dx-log-line { margin-top: 4px; }
+  .dx-log-tag { min-width: 0; }
+  .dx-log-txt { flex-basis: 100%; }
+}
+
+/* Phones scan black on white; a themed or tinted code fails on half of them. */
+.dx-qr, [data-theme='light'] .dx-qr { width: 148px; height: 148px; padding: 0; background: #fff; fill: #000; border-radius: 10px; }
+.dx-launch-side .dx-flush { padding: 0; }
+
+/* Crash Reports */
+.dx-crash { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.dx-card-body > .dx-crash:first-child { border-top: none; }
+.dx-crash-head { display: flex; align-items: baseline; gap: 8px; }
+.dx-crash-t { flex: 1; font-size: 13px; font-weight: 700; color: #f87171; }
+[data-theme='light'] .dx-crash-t { color: #dc2626; }
+.dx-crash-ran { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.dx-crash-when { font-size: 12px; color: var(--muted); margin: 0; }
+.dx-crash-at { font-family: 'SF Mono','Fira Code',monospace; font-size: 12px; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+.dx-crash-bt { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.dx-crash-log { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 16px 10px; border-radius: 10px; background: rgba(0,0,0,.25); }
+[data-theme='light'] .dx-crash-log { background: rgba(0,0,0,.04); }
+
+/* The XMOS firmware install, in place of the picker's row while it runs. */
+.dx-row.dx-xf { flex-direction: column; align-items: stretch; gap: 8px; }
+.dx-xf-head { display: flex; align-items: baseline; gap: 12px; font-size: 13px; }
+.dx-xf-head > span:first-child { flex: 1; min-width: 0; }
+.dx-xf-pct { color: var(--muted); font-variant-numeric: tabular-nums; }
+.dx-progress { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.dx-progress > div { height: 100%; border-radius: inherit; background: var(--orb-ctl); transition: width .6s ease; }
+.dx-progress.warn > div { background: #fbbf24; }
+[data-theme='light'] .dx-progress.warn > div { background: #b45309; }
+@media (prefers-reduced-motion: reduce) {
+  .dx-progress > div { transition: none; }
+}
+
+/* The physical buttons' live state. */
+.dx-bstates { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px 4px; }
+.dx-bstate { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--fill-hover); border: 1px solid var(--line-strong); transition: background .12s, color .12s, border-color .12s; }
+.dx-bstate.on { background: var(--orb-fill); border-color: transparent; color: #fff; }
+.dx-bstate.warn.on { background: #ef4444; border-color: #ef4444; }
+.dx-card-last { font-size: 12px; color: var(--muted); white-space: nowrap; }

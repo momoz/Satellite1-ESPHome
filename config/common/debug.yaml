@@ -1,3 +1,8 @@
+# Optional device health for Home Assistant: heap, PSRAM, loop time and reset reason sensors
+# published every 5 s, plus the maintenance buttons (safe mode, XMOS reset, flash and erase).
+# Include it from satellite1.base.yaml's optional list when you want those in Home Assistant. It
+# is not the developer tooling - that lives in config/satellite1.dev.yaml and shows on the web
+# app's Settings > Developer page.
 debug:
   update_interval: 5s
 
@@ -35,36 +40,26 @@ sensor:
     psram:
       name: "Free PSRAM"
       entity_category: "diagnostic"
-  - platform: internal_temperature
-    name: "Internal ESP Temperature"
-    entity_category: "diagnostic"
-    update_interval: 60s
+  # Moved to common/web_ui.yaml for the same reason as the buttons below, and promoted rather than
+  # redeclared: two internal_temperature platforms would each install the chip's temperature driver,
+  # and declaring it in both files would collide on the id after package merging.
+  - id: !extend esp_temperature_sensor
+    internal: false
 
+# These four buttons now live in common/web_ui.yaml, which is always included, because the on-device
+# web app is built around them and they were unavailable on a stock device while they lived here.
+# They are declared internal: true there, so enabling this file is what puts them in front of Home
+# Assistant - the same thing it did before, and the reason to enable it. Names and behaviour are
+# unchanged; only the file they are declared in moved.
 button:
   # Restarts Sat1 to safe mode
-  - platform: safe_mode
-    name: "Restart Sat1 (Safe Mode)"
-    entity_category: diagnostic
-  - platform: template
-    id: xmos_hardware_reset
-    name: "XMOS Hardware Reset"
-    entity_category: diagnostic
-    on_press:
-      then:
-        - satellite1.xmos_hardware_reset
+  - id: !extend safe_mode_button
+    internal: false
+  - id: !extend xmos_hardware_reset
+    internal: false
   # Flashes Sat1 HAT with specific XMOS firmware
-  - platform: template
-    id: flash_satellite
-    name: "XMOS Flash ${xmos_fw_version}"
-    entity_category: diagnostic
-    on_press:
-      then:
-        - memory_flasher.request_embedded_flash_reboot:
+  - id: !extend flash_satellite
+    internal: false
   # Erases all XMOS flash and reinstalls the embedded firmware after reboot.
-  - platform: template
-    id: erase_xmos_flash
-    name: "XMOS Full Erase and Reinstall"
-    entity_category: diagnostic
-    on_press:
-      then:
-        - memory_flasher.request_full_erase_flash_reboot:
+  - id: !extend erase_xmos_flash
+    internal: false

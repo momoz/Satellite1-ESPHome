@@ -69,6 +69,13 @@ enum class DACPreparationResult : uint8_t { INACTIVE, PENDING, READY, FAILED };
 
 class DACOutputVolumeState;
 
+// The media player's volume and mute still arrive through the speaker chain and are recorded,
+// because a route change waits for both before the output is READY. What the active DAC is driven
+// to, though, is the gain reconciler's level (audio_gain_reconcile in
+// config/common/voice_assistant.yaml, through set_level()): music and announcements share one
+// output, so the DAC sits at the louder of the two levels and each mixer input is scaled down to
+// its own. Media mute is therefore "music gain 0" and never a hardware mute, which would silence
+// announcements too. Hardware mutes are left to routing, phase changes, safety and a level of 0.
 class DACProxy : public audio_dac::AudioDac, public Component, public Satellite1SPIService, public EntityBase {
  public:
   void setup() override;
@@ -80,6 +87,14 @@ class DACProxy : public audio_dac::AudioDac, public Component, public Satellite1
   bool set_mute_off() override;
   bool set_mute_on() override;
   bool set_volume(float volume) override;
+
+  // The reconciler's level for the active output, 0-1. Until its first call the media player's
+  // volume and mute stand in.
+  bool set_level(float level);
+  float level() const;
+  // dB between volume 0.0 and 1.0 on the active output, from its volume limits. The reconciler
+  // turns a difference in level into a mixer gain with it.
+  float volume_span_db() const;
 
   bool is_muted() override;
   float volume() override;
@@ -107,6 +122,9 @@ class DACProxy : public audio_dac::AudioDac, public Component, public Satellite1
   }
   void refresh_output();
   void notify_supply_changed();
+  // For a DAC that shut itself down: prepare its output again if that output is still failed, or,
+  // with until_level_lowered, once set_level() drops below the level it failed at.
+  void request_recovery(bool until_level_lowered);
   bool output_configured(DacOutput output) const;
   bool output_enabled(DacOutput output) const;
   // Accepts the complete runtime setting pair. save() acceptance is not verified
@@ -203,6 +221,11 @@ class DACProxy : public audio_dac::AudioDac, public Component, public Satellite1
   DACOutputVolumeState *volume_state_{nullptr};
   float target_volume_{0.5f};
   bool target_muted_{false};
+  // Not persisted: the reconciler restates it as soon as the media player restores.
+  float level_{0.0f};
+  bool level_set_{false};
+  bool recovery_held_{false};
+  float recovery_level_{0.0f};
 
   void send_selected_dac_() {}
 

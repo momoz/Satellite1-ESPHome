@@ -1,0 +1,20 @@
+{
+  "name": "satellite1-web-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "On-device web app for Satellite1, bundled into the satellite1_web_ui external component.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node dev.mjs",
+    "test": "node --test test/*.test.mjs",
+    "golden": "node test/golden.mjs"
+  },
+  "dependencies": {
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsqr": "1.4.0"
+  }
+}

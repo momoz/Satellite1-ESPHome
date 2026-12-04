@@ -5,6 +5,23 @@ substitutions:
   # set this version by GHA at build time
   esp32_fw_version: dev
   xmos_auto_flash_on_boot: "true"
+  wifi_config: !include
+    file: common/wifi_improv.yaml
+  ethernet_config: !include
+    file: common/ethernet.yaml
+
+  # select network [wifi|ethernet]
+  network: wifi
+
+globals:
+  - id: network_setup_completed
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: improv_ble_in_progress
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 packages:
   # This is an inline package to prefix the on_client_connected with the wait_until action
@@ -14,40 +31,22 @@ packages:
     voice_assistant:
       on_client_connected:
         - wait_until:
-            not: ble.enabled
+            lambda: |-
+              return id(network_setup_completed);
         - wait_until:
             not: memory_flasher.in_progress
         - delay: 2s
 
-    wifi:
-      on_disconnect:
-        - ble.enable:
-      on_connect:
-        - delay: 5s  # Gives time for improv results to be transmitted
-        - ble.disable:
-        - wait_until:
-            not: ble.enabled
-        - delay: 1s  # Allow BLE allocations to be released before starting TLS.
-        - component.update: update_http_request
-
-  home-assistant-voice: !include satellite1.base.yaml
+  base: !include satellite1.base.yaml
+  dsp: !include common/dsp.yaml
+  wifi: ${ wifi_config if network == "wifi" or network == "unified" else {} }
+  ethernet: ${ ethernet_config if network == "ethernet" or network == "unified" else {} }
 
 esphome:
   project:
     name: ${company_name}.${project_name}
     version: ${esp32_fw_version}
-
-improv_ble:
-  authorizer: btn_action
-  on_start:
-    - lambda: id(improv_ble_in_progress) = true;
-    - script.execute: control_leds
-  on_provisioned:
-    - lambda: id(improv_ble_in_progress) = false;
-    - script.execute: control_leds
-  on_stop:
-    - lambda: id(improv_ble_in_progress) = false;
-    - script.execute: control_leds
+http_request:
 
 ota:
   - platform: http_request
@@ -59,6 +58,17 @@ update:
     id: update_http_request
     source: https://raw.githubusercontent.com/FutureProofHomes/Documentation/refs/heads/main/manifest.json
     update_interval: never
+
+# The two entities the web app can only be told about from here. HTTP-request OTA and its beta
+# channel switch are local-build-only - the ESPHome Device Builder path includes satellite1.base.yaml
+# and dashboard_build.yaml, neither of which declares them - so common/web_ui.yaml cannot name them
+# without failing every dashboard build. Package merging unions these keys into the block there.
+satellite1_web_ui:
+  entities:
+    switches:
+      beta_firmware: beta_firmware
+    updates:
+      firmware: update_http_request
 
 switch:
   - platform: template
@@ -82,18 +92,44 @@ external_components:
       type: local
       path: ../esphome/components
     components:
+      - crash_report
+      - extram_bss
       - fusb302b
       - i2s_audio
       - ltr_als_ps
       - memory_flasher
+      - micro_decoder_override
+      # Vendored from the pinned ESPHome release for one addition (a per-input gain, so music and
+      # announcements can sit at different levels with a real zero). See its FPH_VENDOR.md for the
+      # re-sync procedure and the upstream exit plan.
+      - mixer
+      # Vendored from the pinned ESPHome release for one ~10-line addition (the high-water
+      # register the wake word margin telemetry rides). See its FPH_VENDOR.md for the re-sync
+      # procedure and the upstream exit plan.
+      - micro_wake_word
+      - mww_runtime_loader
       - satellite1
+      - satellite1_dsp
       - satellite1_radar
+      - satellite1_ring
+      - satellite1_web_ui
+      - ethernet
       - speaker_source
       - tas2780
+      # Vendored from the pinned ESPHome release for one public getter (the continue-conversation
+      # flag the remote echo guard gates on). See its FPH_VENDOR.md for the re-sync procedure and
+      # the upstream exit plan.
+      - voice_assistant
+
+# Swaps the registry micro-decoder for our patched fork (the submodule at
+# esphome/idf_components/micro-decoder), closing the lwIP semaphore use-after-free that
+# panicked devices when a streaming TTS response was stopped mid-download. The component's
+# docstring carries the full mechanism; the compile-time "IDF component version conflict"
+# warning it triggers is expected. Remove together with the submodule once the upstream fix
+# ships in a stock ESPHome release.
+micro_decoder_override:
 
 logger:
   deassert_rts_dtr: true
   hardware_uart: USB_SERIAL_JTAG
   level: debug
-  logs:
-    ltr_als_ps: WARN
