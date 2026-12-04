@@ -1,0 +1,135 @@
+# Olsen training mode overlay.
+# Include from a wrapper that pulls in satellite1.yaml. Adds clip capture from the
+# wake-word microphone channel (channel 1, gain 6), HA controls, and a web page on port 8088.
+# Does not edit upstream YAML.
+
+external_components:
+  - source:
+      type: local
+      path: ../../esphome/components
+    components:
+      - olsen_wake_capture
+
+time:
+  - platform: homeassistant
+    id: olsen_ha_time
+
+olsen_wake_capture:
+  id: wake_capture
+  microphone:
+    microphone: sat1_mics
+    channels: 1
+    gain_factor: 6
+  room: ${olsen_room}
+  default_word: "Hey Jarvis"
+  web_port: 8088
+  clip_duration: 3000ms
+  post_roll: 700ms
+  ring_duration: 6000ms
+  max_clips: 6
+  training_switch: olsen_training_mode
+  speaker_select: olsen_training_speaker
+  trainer_url_text: olsen_trainer_url
+  clip_count_sensor: olsen_clip_count
+  status_sensor: olsen_training_status
+  clips_sent_sensor: olsen_clips_sent
+  default_trainer_url: ${olsen_trainer_url}
+  fallback_trainer_url: ${olsen_trainer_fallback_url}
+
+micro_wake_word:
+  on_wake_word_detected:
+    - lambda: id(wake_capture).on_wake_word_detected(wake_word);
+
+voice_assistant:
+  on_wake_word_rejected:
+    - lambda: id(wake_capture).on_wake_word_rejected();
+
+switch:
+  - platform: template
+    id: olsen_training_mode
+    name: "Training Mode"
+    icon: mdi:microphone-message
+    optimistic: true
+    restore_mode: DISABLED
+    turn_on_action:
+      - lambda: id(wake_capture).set_training(true);
+    turn_off_action:
+      - lambda: id(wake_capture).set_training(false);
+
+select:
+  - platform: template
+    id: olsen_training_speaker
+    name: "Training Speaker"
+    icon: mdi:account-voice
+    optimistic: true
+    options:
+      - Mike
+      - Donna
+      - Unspecified
+    initial_option: Unspecified
+    set_action:
+      - lambda: |-
+          uint8_t idx = 2;
+          if (x == "Mike") idx = 0;
+          else if (x == "Donna") idx = 1;
+          id(wake_capture).set_speaker_index(idx);
+
+text:
+  - platform: template
+    id: olsen_trainer_url
+    name: "Trainer URL"
+    icon: mdi:link
+    mode: text
+    optimistic: true
+    min_length: 0
+    max_length: 180
+    set_action:
+      - lambda: id(wake_capture).set_trainer_url(x);
+  - platform: template
+    id: olsen_trainer_token
+    name: "Training Trainer Token"
+    icon: mdi:key
+    mode: password
+    optimistic: true
+    min_length: 0
+    max_length: 90
+    set_action:
+      - lambda: id(wake_capture).set_trainer_token(x);
+
+button:
+  - platform: template
+    id: olsen_capture_background
+    name: "Training Capture Background"
+    icon: mdi:waveform
+    on_press:
+      - lambda: id(wake_capture).capture_background();
+  - platform: template
+    id: olsen_record_now
+    name: "Training Record Now"
+    icon: mdi:record-circle-outline
+    on_press:
+      - lambda: id(wake_capture).record_now();
+  - platform: template
+    id: olsen_retry_uploads
+    name: "Training Retry Uploads"
+    icon: mdi:upload
+    on_press:
+      - lambda: id(wake_capture).retry_uploads();
+
+sensor:
+  - platform: template
+    id: olsen_clips_sent
+    name: "Training Clips Sent"
+    icon: mdi:upload
+    accuracy_decimals: 0
+  - platform: template
+    id: olsen_clip_count
+    name: "Training Clips Stored"
+    icon: mdi:counter
+    accuracy_decimals: 0
+
+text_sensor:
+  - platform: template
+    id: olsen_training_status
+    name: "Training Status"
+    icon: mdi:information-outline
