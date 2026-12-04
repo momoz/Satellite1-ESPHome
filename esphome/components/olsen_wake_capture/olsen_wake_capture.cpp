@@ -955,7 +955,33 @@ static bool query_value(httpd_req_t *req, const char *key, std::string &out) {
   return true;
 }
 
+// The device web UI (web_server on port 80) reads this API cross-origin from the same host. Only an
+// Origin whose host equals this request's Host (port dropped) is echoed, so other sites on the LAN
+// still cannot read the clips. Simple GET/POST requests only, so no preflight is needed.
+static void allow_same_host_origin(httpd_req_t *req) {
+  char origin[96]{};
+  char host[64]{};
+  if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK)
+    return;
+  if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK)
+    return;
+  const char *o = origin;
+  if (strncmp(o, "http://", 7) == 0)
+    o += 7;
+  else
+    return;
+  size_t ol = strcspn(o, ":/");
+  size_t hl = strcspn(host, ":");
+  if (ol == 0 || ol != hl || strncmp(o, host, ol) != 0)
+    return;
+  static thread_local char echo[96];
+  strlcpy(echo, origin, sizeof(echo));
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", echo);
+  httpd_resp_set_hdr(req, "Vary", "Origin");
+}
+
 static esp_err_t send_json(httpd_req_t *req, const std::string &json) {
+  allow_same_host_origin(req);
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return httpd_resp_send(req, json.c_str(), json.size());
@@ -1003,6 +1029,7 @@ void OlsenWakeCapture::start_web_() {
       {"/api/speaker", HTTP_POST, handle_speaker_},
       {"/api/trainer", HTTP_POST, handle_trainer_},
       {"/api/capture", HTTP_POST, handle_capture_},
+      {"/api/record", HTTP_POST, handle_record_},
       {"/api/clips", HTTP_GET, handle_clips_},
       {"/api/clip", HTTP_GET, handle_clip_},
       {"/api/delete", HTTP_POST, handle_delete_},
@@ -1033,6 +1060,9 @@ esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
     if (c.used)
       stored++;
   std::string status = self->status_;
+  std::string last_upload = self->upload_status_;
+  bool session_active = self->session_active_;
+  std::string session_mode = self->session_mode_;
   if (self->clip_mutex_ != nullptr)
     xSemaphoreGive(self->clip_mutex_);
 
@@ -1045,7 +1075,11 @@ esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
   j += "\"status\":\"" + json_escape(status.c_str()) + "\",";
   j += "\"clips_stored\":" + std::to_string(stored) + ",";
   j += "\"captured_total\":" + std::to_string(self->clips_captured_total_) + ",";
-  j += "\"uploaded_total\":" + std::to_string(self->clips_uploaded_total_);
+  j += "\"uploaded_total\":" + std::to_string(self->clips_uploaded_total_) + ",";
+  j += "\"upload_failures\":" + std::to_string(self->upload_failures_) + ",";
+  j += "\"last_upload\":\"" + json_escape(last_upload.c_str()) + "\",";
+  j += "\"session_active\":" + std::string(session_active ? "true" : "false") + ",";
+  j += "\"session_mode\":\"" + json_escape(session_mode.c_str()) + "\"";
   j += "}";
   return send_json(req, j);
 }
@@ -1096,6 +1130,11 @@ esp_err_t OlsenWakeCapture::handle_trainer_(httpd_req_t *req) {
 esp_err_t OlsenWakeCapture::handle_capture_(httpd_req_t *req) {
   auto *self = self_of(req);
   self->queue_web_cmd_(WEB_CAPTURE);
+  return send_json(req, "{\"ok\":true}");
+}
+
+esp_err_t OlsenWakeCapture::handle_record_(httpd_req_t *req) {
+  self_of(req)->queue_web_cmd_(WEB_RECORD);
   return send_json(req, "{\"ok\":true}");
 }
 
@@ -1168,6 +1207,7 @@ esp_err_t OlsenWakeCapture::handle_clip_(httpd_req_t *req) {
     httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
     return ESP_FAIL;
   }
+  allow_same_host_origin(req);
   httpd_resp_set_type(req, "audio/wav");
   char disp[48];
   snprintf(disp, sizeof(disp), "attachment; filename=\"clip-%u.wav\"", (unsigned) id);

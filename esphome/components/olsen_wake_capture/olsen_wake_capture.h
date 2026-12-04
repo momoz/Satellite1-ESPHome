@@ -144,6 +144,7 @@ class OlsenWakeCapture : public Component {
   static esp_err_t handle_clips_(httpd_req_t *req);
   static esp_err_t handle_clip_(httpd_req_t *req);
   static esp_err_t handle_delete_(httpd_req_t *req);
+  static esp_err_t handle_record_(httpd_req_t *req);
   static esp_err_t handle_retry_(httpd_req_t *req);
 
   microphone::MicrophoneSource *mic_source_{nullptr};
