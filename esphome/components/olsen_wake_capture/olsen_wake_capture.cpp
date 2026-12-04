@@ -964,7 +964,11 @@ static esp_err_t send_json(httpd_req_t *req, const std::string &json) {
 void OlsenWakeCapture::start_web_() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = this->web_port_;
-  config.ctrl_port = 32769;  // radar tuner uses the default 32768 on port 80
+  // Each httpd instance needs its own UDP control port. Step through candidates on retries
+  // in case 32769 is taken by another component.
+  static const uint16_t ctrl_ports[] = {32769, 32770, 32771, 32766};
+  config.ctrl_port = ctrl_ports[this->web_try_count_ % 4];
+  this->web_try_count_++;
   config.max_uri_handlers = 12;
   config.max_open_sockets = 3;
   config.lru_purge_enable = true;
@@ -974,9 +978,19 @@ void OlsenWakeCapture::start_web_() {
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Training web page not started yet: %s (retrying)", esp_err_to_name(err));
     this->server_ = nullptr;
+    if (this->clip_mutex_ != nullptr)
+      xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
+    this->upload_status_ = std::string("web page error: ") + esp_err_to_name(err) + " (try " +
+                           std::to_string(this->web_try_count_) + ", ctrl " +
+                           std::to_string(ctrl_ports[(this->web_try_count_ - 1) % 4]) + ")";
+    this->upload_status_pending_ = true;
+    if (this->clip_mutex_ != nullptr)
+      xSemaphoreGive(this->clip_mutex_);
     return;
   }
   this->web_started_ = true;
+  this->publish_status_(std::string(this->training() ? "training mode on" : "training mode off") +
+                        "; web page on port " + std::to_string(this->web_port_));
   struct Route {
     const char *uri;
     httpd_method_t method;
