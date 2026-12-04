@@ -1,0 +1,14 @@
+# Olsen build wrapper: FPH/Nick Satellite1 plus training mode and the moDev version.
+# Build with scripts/olsen-build.sh so the version counter is set.
+
+substitutions:
+  olsen_fw_version: moDev-dev
+  esp32_fw_version: ${olsen_fw_version}
+  olsen_room: office
+  olsen_trainer_url: "http://192.168.1.20:8790"
+  # Used automatically if the companion at the Trainer URL does not answer.
+  olsen_trainer_fallback_url: "http://192.168.1.20:8789/api/upload_captured_audio_raw"
+
+packages:
+  sat1: !include ../satellite1.yaml
+  olsen_training: !include training-mode.yaml
