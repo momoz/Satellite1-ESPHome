@@ -4,7 +4,7 @@ from pathlib import Path
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import mdns, socket, uart
-from esphome.components.esp32 import include_builtin_idf_component
+from esphome.components.esp32 import add_idf_component, include_builtin_idf_component
 from esphome.const import CONF_ESPHOME, CONF_ID, Framework
 from esphome.core.entity_helpers import (
     register_device_class,
@@ -75,6 +75,9 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config):
     include_builtin_idf_component("json")
     include_builtin_idf_component("esp_http_server")
+    # OLSEN: ESP-IDF 6.x (ESPHome 2026.12) removed the built-in "json" component;
+    # cJSON now ships as the managed component espressif/cjson (IDF 6.0 migration guide).
+    add_idf_component(name="espressif/cjson", ref="1.7.19")
     device_class_indices = {
         "distance": register_device_class("distance"),
         "illuminance": register_device_class("illuminance"),
