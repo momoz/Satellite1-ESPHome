@@ -186,7 +186,11 @@ void OlsenWakeCapture::loop() {
   if (bg)
     this->snapshot_(LABEL_NEGATIVE, "background", this->default_word_);
 
-  if (!this->web_started_ && wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected()) {
+  // Start once Wi-Fi is up. Don't gate on the global Wi-Fi pointer: if it is unset the
+  // page would never start. httpd_start fails harmlessly until the network is ready, so retry.
+  bool net_up = wifi::global_wifi_component == nullptr || wifi::global_wifi_component->is_connected();
+  if (!this->web_started_ && net_up && (millis() - this->last_web_try_ms_ >= 5000 || this->last_web_try_ms_ == 0)) {
+    this->last_web_try_ms_ = millis();
     this->start_web_();
   }
 
@@ -958,7 +962,6 @@ static esp_err_t send_json(httpd_req_t *req, const std::string &json) {
 }
 
 void OlsenWakeCapture::start_web_() {
-  this->web_started_ = true;
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = this->web_port_;
   config.ctrl_port = 32769;  // radar tuner uses the default 32768 on port 80
@@ -969,10 +972,11 @@ void OlsenWakeCapture::start_web_() {
 
   esp_err_t err = httpd_start(&this->server_, &config);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Training web page failed to start: %s", esp_err_to_name(err));
+    ESP_LOGW(TAG, "Training web page not started yet: %s (retrying)", esp_err_to_name(err));
     this->server_ = nullptr;
     return;
   }
+  this->web_started_ = true;
   struct Route {
     const char *uri;
     httpd_method_t method;
