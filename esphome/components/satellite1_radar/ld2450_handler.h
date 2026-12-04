@@ -67,6 +67,8 @@ class LD2450Handler {
   void set_unit_indices(const UnitMeta &meta) { this->unit_meta_ = meta; }
   void set_icon_indices(const IconMeta &meta) { this->icon_meta_ = meta; }
   void create_and_register_entities();
+  // OLSEN: bind entities created by code generation instead of creating them at run time
+  void set_codegen_entities(const RadarCodegenEntities &entities) { this->codegen_entities_ = entities; }
 
   void setup();
   void loop();
@@ -209,6 +211,9 @@ class LD2450Handler {
   UnitMeta unit_meta_{};
   IconMeta icon_meta_{};
 
+  // OLSEN: entities created by code generation
+  RadarCodegenEntities codegen_entities_{};
+  bool button_callbacks_attached_{false};
   std::unique_ptr<Satellite1RadarDynamicBinarySensor> runtime_presence_binary_sensor_{};
   std::unique_ptr<Satellite1RadarDynamicTextSensor> runtime_radar_firmware_text_sensor_{};
   std::unique_ptr<Satellite1RadarDynamicTextSensor> runtime_target_state_text_sensor_{};

@@ -47,6 +47,32 @@ inline uint32_t pack_entity_fields(uint8_t device_class_idx, uint8_t uom_idx, ui
          (static_cast<uint32_t>(entity_category) << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT);
 }
 
+// OLSEN: radar entities are created by ESPHome code generation (satellite1_radar/__init__.py)
+// because ESPHome 2026.12 no longer allows App.register_*() at run time. The radar component
+// receives the pointers here and hands them to the detected LD2410/LD2450 handler.
+struct RadarCodegenEntities {
+  // Shared by LD2410 and LD2450
+  binary_sensor::BinarySensor *presence{nullptr};      // "Room Presence"
+  text_sensor::TextSensor *radar_firmware{nullptr};    // "Radar Firmware"
+  text_sensor::TextSensor *target_state{nullptr};      // "Radar Target"
+  button::Button *factory_reset{nullptr};              // "Radar Factory Reset"
+  button::Button *restart{nullptr};                    // "Radar Restart"
+  switch_::Switch *tuner_webui{nullptr};               // "Radar Tuner WebUI"
+  // LD2410 only
+  sensor::Sensor *moving_distance{nullptr};            // "Radar Moving Distance"
+  sensor::Sensor *still_distance{nullptr};             // "Radar Still Distance"
+  sensor::Sensor *moving_energy{nullptr};              // "Radar Moving Energy"
+  sensor::Sensor *still_energy{nullptr};               // "Radar Still Energy"
+  sensor::Sensor *detection_distance{nullptr};         // "Radar Detection Distance"
+  sensor::Sensor *illuminance{nullptr};                // "Radar Illuminance"
+  button::Button *update_sensors{nullptr};             // "Radar Update Sensors"
+  // LD2450 only
+  sensor::Sensor *targets_total{nullptr};              // "Radar Targets Total"
+  sensor::Sensor *targets_still{nullptr};              // "Radar Targets Still"
+  sensor::Sensor *targets_moving{nullptr};             // "Radar Targets Moving"
+  text_sensor::TextSensor *zone_state[3]{};            // "Radar Zone 1".."Radar Zone 3"
+};
+
 class Satellite1RadarDynamicSensor : public sensor::Sensor {
  public:
   void configure_dynamic(const char *name, EntityCategory entity_category = ENTITY_CATEGORY_NONE,
