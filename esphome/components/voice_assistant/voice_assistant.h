@@ -219,7 +219,7 @@ class VoiceAssistant final : public Component {
   // OLSEN: as last reported by set_followup_media_busy(), and close the window if no speech starts
   // OLSEN: within the quiet timeout). See config/olsen/followup-listening.yaml.
   enum FollowupMode : uint8_t { FOLLOWUP_ON = 0, FOLLOWUP_OFF = 1, FOLLOWUP_SMART = 2 };
-  void set_followup_mode(uint8_t mode) { this->followup_mode_ = mode > FOLLOWUP_SMART ? FOLLOWUP_SMART : mode; }
+  void set_followup_mode(uint8_t mode) { this->followup_mode_ = mode > FOLLOWUP_SMART ? static_cast<uint8_t>(FOLLOWUP_SMART) : mode; }
   uint8_t get_followup_mode() const { return this->followup_mode_; }
   void set_followup_media_busy(bool busy) { this->followup_media_busy_ = busy; }
   bool get_followup_media_busy() const { return this->followup_media_busy_; }
