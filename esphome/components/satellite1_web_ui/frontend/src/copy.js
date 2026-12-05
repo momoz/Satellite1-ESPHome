@@ -172,6 +172,12 @@ export const HINTS = {
   // devices send here - because the remote half is the invisible one, and names the timer case
   // because it works whichever way this is set and a reader who just turned this off should not
   // think they lost it.
+  // OLSEN (moDev-2026.12.4-8): the Follow-up Listening card under the stop word. Says what the
+  // window is, why it can misfire (the TV loop that prompted it), and that a question asked on
+  // purpose (an automation's ask, voice sign-in) is still answered whichever way this is set.
+  followup:
+    "After an answer, Home Assistant can ask this device to keep listening for your reply. With a TV or a conversation in the room, that window can hear the room instead of you and keep the assistant talking. On leaves it to Home Assistant, Off never listens again after an answer, and Smart listens again only while nothing is playing in this device\u2019s area, closing the window if nobody starts speaking within 3 seconds. A question an automation asks on purpose, or a voice sign-in, is always listened for.",
+
   stop_word:
     'While an answer is playing - this device\u2019s own, or one another Satellite1 routed here - saying "stop" cuts it off everywhere it is playing. A ringing timer can always be silenced this way, whichever way this is set.',
 
@@ -963,6 +969,14 @@ export const TEXT = {
   // during spoken answers, routed announcements and ringing timers (the stop_word_active sensor
   // is the ground truth, published by the same firmware scripts that flip the model).
   lg_paused: "Paused",
+  // OLSEN: the Follow-up Listening card's title and its three options, in the select's order, each
+  // with the one line that says what it does. The ids are the select's options, sent verbatim.
+  fu_title: "Follow-up Listening",
+  fu_options: [
+    ["On", "On", "Keeps listening whenever Home Assistant asks."],
+    ["Off", "Off", "Back to the wake word after every answer."],
+    ["Smart", "Smart", "Only when nothing is playing in this room, for up to 3 seconds of quiet."],
+  ],
   // A tapped hollow mark's suffix in its popover: it almost fired, and didn't.
   lg_ignored_short: "almost",
   // The axis label every 0-100% graph carries in its lower-left (owner call - it replaced the

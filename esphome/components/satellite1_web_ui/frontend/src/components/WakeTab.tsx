@@ -1062,6 +1062,7 @@ export function WakeTab({
   useEffect(() => {
     wakeRead().then(() => alive.current && setSettled(true));
   }, []);
+  const [fuHold, setFuHold] = useState<string | null>(null);
   const stopSwitch = entity(ctx, 'stop_word');
   const stopOn = stopSwitch ? isOn(stopSwitch) : false;
   // The switch is the preference; `stop_active` is whether the stop model runs right now, published
@@ -1172,11 +1173,28 @@ export function WakeTab({
       })} aria={TEXT.tn_title.replace('%s', 'Stop')} />}
     </article>;
   };
+  // OLSEN: Follow-up Listening (config/olsen/followup-listening.yaml). Shown only on firmware that
+  // has the select; the pick is held locally until /events reports the device's own value back.
+  const followup = entity(ctx, 'followup');
+  const followupCard = () => {
+    if (!followup) return null;
+    const value: string = fuHold ?? followup.value;
+    const pick = (id: string) => {
+      if (id === value) return;
+      setFuHold(id);
+      post(`${pathFor(ctx, 'followup', 'set')}?option=${encodeURIComponent(id)}`).catch(() => null).finally(() => alive.current && setFuHold(null));
+    };
+    return <article className="ww-card">
+      <div className="ww-head"><h2 className="ww-title"><span>{TEXT.fu_title}</span><HintBtn text={HINTS.followup} /></h2></div>
+      <div className="ww-opts" role="radiogroup" aria-label={TEXT.fu_title}>{TEXT.fu_options.map(([id, label, sub]: [string, string, string]) => <button key={id} type="button" role="radio" aria-checked={value === id} className={value === id ? 'ww-opt on' : 'ww-opt'} onClick={() => pick(id)}><span>{label}<small className="ww-opt-sub">{sub}</small></span><span className="ww-mark">{value === id && <Check size={13} strokeWidth={3} />}</span></button>)}</div>
+    </article>;
+  };
   return <section className="control wake-section">
     {heading}
     {wordCard(0)}
     {wordCard(1)}
     {stopCard()}
+    {followupCard()}
     <Sources sources={ww.sources} setSources={ww.setSources} cat={ww.cat} />
     {ww.drawers}
   </section>;
