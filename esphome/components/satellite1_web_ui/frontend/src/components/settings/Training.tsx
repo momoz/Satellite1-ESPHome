@@ -111,6 +111,7 @@ export function TrainingCard({ ctx }: { ctx: Ctx }) {
             <DxFact label="Captured / stored" value={`${st.captured_total ?? 0} / ${st.clips_stored ?? 0}`} />
             <DxFact label="Room" value={st.room || '—'} />
             <DxFact label="Trainer" value={st.trainer_url || '—'} />
+            <DxFact label="Trainer token" value={st.token_set === undefined ? '—' : st.token_set ? 'saved' : 'not set'} tone={st.token_set === false ? 'warn' : undefined} />
           </DxFacts>}
         <p className="dx-muted dx-sm"><a href={`${base()}/`} target="_blank" rel="noreferrer">Open the standalone training page (:8088)</a></p>
       </DxCard>
