@@ -30,6 +30,7 @@ olsen_wake_capture:
   training_switch: olsen_training_mode
   speaker_select: olsen_training_speaker
   trainer_url_text: olsen_trainer_url
+  trainer_token_text: olsen_trainer_token
   clip_count_sensor: olsen_clip_count
   status_sensor: olsen_training_status
   clips_sent_sensor: olsen_clips_sent
@@ -90,7 +91,9 @@ text:
     name: "Training Trainer Token"
     icon: mdi:key
     mode: password
-    optimistic: true
+    # Not optimistic: the firmware publishes only a placeholder ("********" when a token is saved,
+    # empty when none), so the token itself never reaches Home Assistant's state or recorder.
+    optimistic: false
     min_length: 0
     max_length: 90
     set_action:

@@ -467,6 +467,14 @@ void OlsenWakeCapture::sync_entities_() {
     this->speaker_select_->publish_state(static_cast<size_t>(this->settings_.speaker));
   if (this->url_text_ != nullptr)
     this->url_text_->publish_state(std::string(this->settings_.url));
+  this->publish_token_state_();
+}
+
+static const char *const TOKEN_PLACEHOLDER = "********";
+
+void OlsenWakeCapture::publish_token_state_() {
+  if (this->token_text_ != nullptr)
+    this->token_text_->publish_state(this->settings_.token[0] != '\0' ? TOKEN_PLACEHOLDER : "");
 }
 
 void OlsenWakeCapture::retry_uploads() {
@@ -498,8 +506,12 @@ void OlsenWakeCapture::record_now() {
 }
 
 void OlsenWakeCapture::set_trainer_token(const std::string &token) {
-  strlcpy(this->settings_.token, token.c_str(), OLSEN_TOKEN_LEN);
-  this->save_settings_();
+  // The placeholder is what the entity shows for a saved token; sending it back keeps the saved one.
+  if (token != TOKEN_PLACEHOLDER) {
+    strlcpy(this->settings_.token, token.c_str(), OLSEN_TOKEN_LEN);
+    this->save_settings_();
+  }
+  this->publish_token_state_();
 }
 
 const char *OlsenWakeCapture::label_name_(uint8_t label) const { return LABELS[label > 4 ? 0 : label]; }
@@ -1079,7 +1091,8 @@ esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
   j += "\"upload_failures\":" + std::to_string(self->upload_failures_) + ",";
   j += "\"last_upload\":\"" + json_escape(last_upload.c_str()) + "\",";
   j += "\"session_active\":" + std::string(session_active ? "true" : "false") + ",";
-  j += "\"session_mode\":\"" + json_escape(session_mode.c_str()) + "\"";
+  j += "\"session_mode\":\"" + json_escape(session_mode.c_str()) + "\",";
+  j += "\"token_set\":" + std::string(self->settings_.token[0] != '\0' ? "true" : "false");
   j += "}";
   return send_json(req, j);
 }
