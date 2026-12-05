@@ -14,7 +14,7 @@ script:
       # Cancel pending starts before stopping the components that own I2S channels.
       - script.stop: start_micro_wake_word
       - script.stop: refresh_audio_output
-      - script.stop: activate_stop_word_once
+      - script.stop: announce_stop_word_arm
       - script.stop: activate_stop_word_if_tts_step_is_long
       - micro_wake_word.stop:
       - voice_assistant.stop:

@@ -28,6 +28,19 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # OLSEN (Voice PE #664, state-driven stop word): set by update_stop_word once this run's reply
+  # audio has actually been heard announcing. From then on "replying" keeps the stop word armed only
+  # while that audio plays, so it is off again before a follow-up listen window opens (Follow-up
+  # Listening) and cannot eat a follow-up that starts with "stop". Reset whenever a new reply begins.
+  - id: stop_reply_audio_seen
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # OLSEN: update_stop_word's verdict for this pass (scratch; read right after it is written).
+  - id: stop_word_wanted
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   # The DAC level audio_gain_reconcile last asked for. Written only by that script, so a deferred
   # audio_gain_raise applies the newest answer rather than the one that armed it.
   - id: dac_target_volume
@@ -376,13 +389,16 @@ voice_assistant:
   on_listening:
     - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
     - script.execute: control_leds
+    # OLSEN (Voice PE #664): the microphone is open for a command (a follow-up included) - disarm
+    - script.execute: update_stop_word
   on_stt_vad_start:
     - lambda: id(voice_assistant_phase) = ${voice_assist_listening_for_command_phase_id};
     - script.execute: control_leds
+    - script.execute: update_stop_word
   on_stt_vad_end:
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
-    # OLSEN (Voice PE #664 port): the command is spoken, so "stop" can cancel the thinking step.
-    - script.execute: thinking_stop_word_arm
+    # OLSEN (Voice PE #664): the command is spoken, so "stop" can cancel the thinking step.
+    - script.execute: update_stop_word
     - script.execute: control_leds
   # What the device heard, for the Voice card in the web UI. Held in a ring of eight on the device
   # and never written to flash, so this is a "what did it mishear" readout rather than a history.
@@ -413,10 +429,12 @@ voice_assistant:
           # A nonempty x variable means a streaming TTS url was sent to the media player
           lambda: 'return !x.empty();'
         then:
-          - lambda: id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
+          - lambda: |-
+              id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
+              id(stop_reply_audio_seen) = false;
           - script.execute: control_leds
-          # Start a script that would potentially enable the stop word if the response is longer than a second
-          - script.execute: activate_stop_word_once
+          # OLSEN (Voice PE #664): the reply phase arms the stop word from its first instant
+          - script.execute: update_stop_word
           # Marks the response as this device's own, which is what unticking "Announce on this
           # device" silences.
           - lambda: id(tts_playing) = true;
@@ -427,10 +445,12 @@ voice_assistant:
           # The intent_progress trigger didn't start the TTS Reponse
           lambda: 'return id(voice_assistant_phase) != ${voice_assist_replying_phase_id};'
         then:
-          - lambda: id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
+          - lambda: |-
+              id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
+              id(stop_reply_audio_seen) = false;
           - script.execute: control_leds
-          # Start a script that would potentially enable the stop word if the response is longer than a second
-          - script.execute: activate_stop_word_once
+          # OLSEN (Voice PE #664): the reply phase arms the stop word from its first instant
+          - script.execute: update_stop_word
     - lambda: id(tts_playing) = true;
     # The reply, paired with the on_stt_end line above so the card can show both halves. Not during
     # a spoken-code sign-in window: the announce path fires this trigger with the prompt text, and
@@ -468,12 +488,9 @@ voice_assistant:
     - script.execute: release_tts_playback_level
     # Stop the script that would potentially enable the stop word if the response is longer than a second
     - script.stop: activate_stop_word_if_tts_step_is_long
-    # Disable the stop word (If the tiemr is not ringing)
-    - if:
-        condition:
-          switch.is_off: timer_ringing
-        then:
-    # - lambda: id(stop).disable();
+    # OLSEN (Voice PE #664): the run is over - re-evaluate (disarms unless a timer rings or an
+    # announcement plays)
+    - script.execute: update_stop_word
     # If the end happened because of an error, let the error phase on for a second
     - if:
         condition:
@@ -483,6 +500,7 @@ voice_assistant:
     # Reset the voice assistant phase id and reset the LED animations.
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
+    - script.execute: update_stop_word
 
   on_timer_finished:
     - switch.turn_on: timer_ringing
@@ -565,102 +583,88 @@ script:
           id: stop_word_active
           state: OFF
 
-  # Arms the stop word for an announcement this device did not produce - a response another
-  # Satellite1 routed here, or a tts.speak - so the person standing next to whichever speaker is
-  # talking can say "stop" and be heard by it. Own responses are activate_stop_word_once's job
-  # below, told apart by tts_playing, which only this device's own pipeline sets.
+  # OLSEN (Voice PE #664, update_stop_word): the stop word is state-driven. This script decides from
+  # the current state whether "stop" should be listening and flips the model only when that differs
+  # from what it is now. It is re-run on every relevant change (phase writes above, the media
+  # player's on_state/on_announcement, the timer and the "Say Stop To Interrupt" switch) and by a
+  # 250 ms interval backstop, so nothing can leave it armed or disarmed by a missed edge. This
+  # replaces the one-shot activate_stop_word_once (arm, wait for the announcement to end, disarm),
+  # which raced the media player: it ran before the reply was announcing, so the wait passed at
+  # once and "stop" was disarmed for the whole answer (moDev-2026.12.4-7 and -8).
   #
+  # Armed when:
+  #   - a timer is ringing (always, whatever the switch says)
+  #   - the switch is on and the assistant is thinking (command spoken, no answer yet)
+  #   - the switch is on and the assistant is replying: from the first instant of the reply until
+  #     the reply's audio has played (stop_reply_audio_seen). Once that audio ends it is off again,
+  #     even while the phase still reads "replying", so a follow-up listen window never has it on.
+  #     A reply routed to other speakers that never plays here stays armed for the whole run.
+  #   - the switch is on and an HTTP announcement (a response another Satellite1 routed here, a
+  #     tts.speak) plays while no voice assistant run is active. HTTP only: the wake chime, the
+  #     echo-guard silence clips and other flash sounds never arm it.
+  # Never while a command is being spoken (waiting/listening phases), so "stop the music" still
+  # reaches the assistant.
+  #
+  # Compared with the stop_word_active sensor, not the model, so a Wake Word Tuner session on the
+  # stop slot (which enables the model itself, mww_runtime_loader) is left alone while nothing here
+  # wants it; and also with the model, so a Home Assistant wake word reconfiguration that disabled
+  # every model is healed on the next run.
+  - id: update_stop_word
+    then:
+      - lambda: |-
+          const int phase = id(voice_assistant_phase);
+          const bool announcing =
+              id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING;
+          if (phase == ${voice_assist_replying_phase_id} && announcing)
+            id(stop_reply_audio_seen) = true;
+          bool want = false;
+          if (id(timer_ringing).state) {
+            want = true;
+          } else if (id(stop_word_interrupt).state) {
+            if (phase == ${voice_assist_thinking_phase_id}) {
+              want = true;
+            } else if (phase == ${voice_assist_replying_phase_id}) {
+              want = announcing || !id(stop_reply_audio_seen);
+            } else if (announcing && !id(va).is_running() &&
+                       id(http_announcement_source).get_state() == media_source::MediaSourceState::PLAYING) {
+              want = true;
+            }
+          }
+          id(stop_word_wanted) = want;
+      - if:
+          condition:
+            lambda: 'return id(stop_word_wanted);'
+          then:
+            - if:
+                condition:
+                  or:
+                    - binary_sensor.is_off: stop_word_active
+                    - not:
+                        micro_wake_word.model_is_enabled: stop
+                then:
+                  - script.execute: stop_word_arm
+          else:
+            - if:
+                condition:
+                  binary_sensor.is_on: stop_word_active
+                then:
+                  - script.execute: stop_word_disarm
+
   # Fired from external_media_player's on_announcement, which is a state edge - it does not fire
-  # again when a chime hands over to the response with the state never leaving ANNOUNCING. Hence
-  # the wait: the script outlives the chime and arms when the HTTP source starts, rather than
-  # sampling once at an instant when the chime is what is playing. The timeout covers the case
-  # where no speech follows - a bare chime, a timer - and mode: restart makes a burst of
-  # announcements collapse into the newest.
+  # again when a chime hands over to an HTTP response with the state never leaving ANNOUNCING. So it
+  # waits for the HTTP source to start (or 5 s for a bare chime) and re-evaluates then; the interval
+  # backstop would catch it within 250 ms anyway, this just makes it immediate.
   - id: announce_stop_word_arm
     mode: restart
     then:
+      - script.execute: update_stop_word
       - wait_until:
           condition:
             lambda: |-
               return id(http_announcement_source).get_state() ==
                      media_source::MediaSourceState::PLAYING;
           timeout: 5s
-      - if:
-          condition:
-            and:
-              - switch.is_on: stop_word_interrupt
-              - switch.is_off: timer_ringing
-              - lambda: 'return !id(tts_playing);'
-              - lambda: |-
-                  return id(http_announcement_source).get_state() ==
-                         media_source::MediaSourceState::PLAYING;
-              - media_player.is_announcing:
-                  id: external_media_player
-          then:
-            - script.execute: stop_word_arm
-            - wait_until:
-                not:
-                  media_player.is_announcing:
-                    id: external_media_player
-            - if:
-                condition:
-                  and:
-                    - switch.is_off: timer_ringing
-                    - lambda: 'return !id(tts_playing);'
-                then:
-                  - script.execute: stop_word_disarm
-
-  # OLSEN (Voice PE #664 port): arms "stop" while the assistant is thinking (after the command was
-  # spoken, before the reply). Never while the command is being spoken, so "stop the music" still
-  # reaches the assistant. Once the reply starts, activate_stop_word_once takes over; if the run
-  # ends without a reply, the model is disarmed again unless a timer rings or an announcement plays.
-  - id: thinking_stop_word_arm
-    mode: restart
-    then:
-      - if:
-          condition:
-            and:
-              - switch.is_off: timer_ringing
-              - switch.is_on: stop_word_interrupt
-          then:
-            - script.execute: stop_word_arm
-            - wait_until:
-                condition:
-                  lambda: 'return id(voice_assistant_phase) != ${voice_assist_thinking_phase_id};'
-                timeout: 60s
-            - if:
-                condition:
-                  and:
-                    - lambda: 'return id(voice_assistant_phase) != ${voice_assist_replying_phase_id};'
-                    - switch.is_off: timer_ringing
-                    - not:
-                        media_player.is_announcing:
-                          id: external_media_player
-                then:
-                  - script.execute: stop_word_disarm
-
-  - id: activate_stop_word_once
-    then:
-      # OLSEN (Voice PE #664 port): armed as soon as the reply starts, not one second in.
-      # Enable stop wake word. The toggle gates only this response-interrupt arming; a ringing
-      # timer arms the model from timer.yaml regardless, because silencing a timer by voice is
-      # behaviour people already have and should not lose to a switch about answers.
-      - if:
-          condition:
-            and:
-              - switch.is_off: timer_ringing
-              - switch.is_on: stop_word_interrupt
-          then:
-            - script.execute: stop_word_arm
-            - wait_until:
-                not:
-                  media_player.is_announcing:
-                    id: external_media_player
-            - if:
-                condition:
-                  switch.is_off: timer_ringing
-                then:
-                  - script.execute: stop_word_disarm
+      - script.execute: update_stop_word
 
   # The only writer of the output level and both mixer gains. Music and announcements share one
   # DAC, so the DAC sits at the louder of the two levels and each mixer input is scaled down to its
@@ -775,9 +779,9 @@ script:
       - script.execute: audio_gain_reconcile
 
 switch:
-  # Whether a spoken "stop" can cut off the assistant mid-answer. Gates the arming in
-  # activate_stop_word_once above, not the model itself: the stop model stays internal and
-  # disabled at boot, and a ringing timer still arms it from timer.yaml with this off.
+  # Whether a spoken "stop" can cut off the assistant mid-answer. Gates the thinking, replying and
+  # announcement cases in update_stop_word above, not the model itself: the stop model stays
+  # internal and disabled at boot, and a ringing timer still arms it with this off.
   #
   # internal: true - this is a web-app control (the Voice Input card), reached over the web
   # server's REST under include_internal. Home Assistant's wake word slots know nothing about
@@ -790,6 +794,11 @@ switch:
     internal: true
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+    # OLSEN (Voice PE #664): takes effect at once, mid-answer included
+    on_turn_on:
+      - script.execute: update_stop_word
+    on_turn_off:
+      - script.execute: update_stop_word
 
 binary_sensor:
   # Whether the stop model is running right now - published by stop_word_arm/stop_word_disarm in
@@ -870,3 +879,11 @@ select:
       - "aggressive"
       - "default"
       - "relaxed"
+
+# OLSEN (Voice PE #664): backstop for update_stop_word. Every state change that matters already
+# re-runs it; this only guarantees convergence if an edge is ever missed (it flips nothing unless
+# the verdict differs from the current state).
+interval:
+  - interval: 250ms
+    then:
+      - script.execute: update_stop_word
