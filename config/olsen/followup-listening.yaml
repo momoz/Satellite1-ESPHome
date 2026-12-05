@@ -1,0 +1,137 @@
+# Olsen Follow-up Listening overlay (moDev-2026.12.4-8): a per-device choice of whether the Sat1 keeps
+# listening after an answer when Home Assistant asks it to (continue_conversation).
+#
+# Why: with the TV or a conversation in the room, the follow-up window hears that audio as a reply,
+# the AI answers it with another question, and the Sat1 talks and listens in a loop.
+#
+#   On     Home Assistant decides, as before.
+#   Off    Never listen again after an answer; back to wake-word idle when the reply ends.
+#   Smart  Listen again only if no media player in this Sat1's own HA area is playing (TV, speaker),
+#          and close the window if Home Assistant's VAD hears no speech start within 3 s.
+#
+# All three modes still honor an explicit start_conversation (assist_satellite.start_conversation,
+# ask_question, the web UI's voice sign-in): someone asked that question on purpose, and it gets
+# Home Assistant's normal listen window. The filter itself lives in the vendored voice_assistant
+# component (OLSEN lines, esphome/components/voice_assistant/FPH_VENDOR.md), which rewrites
+# continue_conversation_ at INTENT_END, so get_continue_conversation() - read by the state machine,
+# the tts_routing echo guard and the area duck hold - is always the effective decision.
+#
+# "Playing" means what area ducking already treats as audible: any state but off, idle, paused,
+# standby, unavailable or unknown (a TV that only reports "on" counts), and not muted. This device's
+# own entities and its own Music Assistant queue are excluded, as in area_ducking.yaml. The area is
+# the one area ducking and the web app resolve from the MAC (self_area_jinja), so nothing here lists
+# entities by hand. No area, an old Home Assistant, or the actions checkbox off means no answer, and
+# Smart then behaves like On with the 3 s quiet window.
+
+substitutions:
+  # Expects `mac`. Renders {"b": count of playing players, "p": the first three, "a": area id}.
+  followup_media_jinja: >-
+    ${self_area_jinja}
+    {% set fns = namespace(e=[]) %}
+    {% if ns.area %}
+      {% set fns.e = area_entities(ns.area) | select('match', 'media_player\.') | list %}
+    {% endif %}
+    {% set hot = states.media_player
+         | selectattr('entity_id', 'in', fns.e)
+         | rejectattr('state', 'in', ['off', 'idle', 'paused', 'standby', 'unavailable', 'unknown'])
+         | rejectattr('attributes.is_volume_muted', 'eq', true)
+         | rejectattr('entity_id', 'in', mine)
+         | rejectattr('attributes.active_queue', 'in', mine)
+         | map(attribute='entity_id') | list %}
+    {{ {'b': hot | count, 'p': hot[:3] | join(','), 'a': ns.area} | to_json }}
+
+satellite1_web_ui:
+  entities:
+    selects:
+      # The Wake Words page's Follow-up Listening card.
+      followup: followup_listening
+
+select:
+  - platform: template
+    id: followup_listening
+    name: "Follow-up Listening"
+    icon: "mdi:ear-hearing"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "Smart"
+    # Order is the component's FollowupMode enum (0 On, 1 Off, 2 Smart); do not reorder.
+    options:
+      - "On"
+      - "Off"
+      - "Smart"
+    on_value:
+      - lambda: |-
+          id(va).set_followup_mode(static_cast<uint8_t>(i));
+          ESP_LOGI("followup", "Follow-up Listening: %s", x.c_str());
+      - if:
+          condition:
+            lambda: 'return i == 2;'
+          then:
+            - script.execute: followup_media_probe
+
+esphome:
+  on_boot:
+    # Belt and braces: the restored option is pushed to the component even if on_value did not fire
+    # during setup.
+    - priority: -100
+      then:
+        - lambda: |-
+            auto idx = id(followup_listening).active_index();
+            id(va).set_followup_mode(idx.has_value() ? static_cast<uint8_t>(idx.value()) : 2);
+
+script:
+  # Asks Home Assistant whether a media player in this device's area is playing, and hands the
+  # answer to the component, which reads it when the next answer's INTENT_END arrives. Uses the same
+  # read-nothing recorder.get_statistics key as the web app's data layer (common/web_ui_ha.yaml):
+  # Home Assistant renders response_template with its full template environment, so the action is
+  # only a carrier. response_template sees only `response`, so the MAC is prepended as text.
+  - id: followup_media_probe
+    mode: restart
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(va).get_followup_mode() == 2;'
+              - api.connected:
+              - lambda: 'return id(ha_supports_action_replies);'
+          then:
+            - homeassistant.action:
+                action: recorder.get_statistics
+                capture_response: true
+                data:
+                  start_time: "1970-01-01 00:00:00"
+                  statistic_ids: "${web_ui_ha_probe_statistic}"
+                  period: day
+                  types: mean
+                response_template: !lambda |-
+                  std::string tpl = "{% set mac = '";
+                  tpl += esphome::get_mac_address_pretty();
+                  tpl += R"JINJA(' %})JINJA";
+                  tpl += R"JINJA(${followup_media_jinja})JINJA";
+                  return tpl;
+                on_success:
+                  - lambda: |-
+                      JsonDocument doc;
+                      JsonVariantConst r = response["response"];
+                      if (r.is<const char *>() &&
+                          deserializeJson(doc, r.as<const char *>()) == DeserializationError::Ok)
+                        r = doc.as<JsonVariantConst>();
+                      const int busy = r["b"] | 0;
+                      const bool was = id(va).get_followup_media_busy();
+                      id(va).set_followup_media_busy(busy > 0);
+                      if ((busy > 0) != was)
+                        ESP_LOGI("followup", "Area media %s (%s)", busy > 0 ? "playing" : "quiet",
+                                 r["p"] | "");
+                on_error:
+                  - lambda: |-
+                      id(va).set_followup_media_busy(false);
+                      ESP_LOGW("followup", "Area media check failed: %s", error.c_str());
+
+voice_assistant:
+  # Each turn re-reads the room: at stt-start (Home Assistant accepted this device, the same moment
+  # area ducking snapshots) and again when the command ends, closest to the INTENT_END that decides.
+  on_listening:
+    - script.execute: followup_media_probe
+  on_stt_vad_end:
+    - script.execute: followup_media_probe

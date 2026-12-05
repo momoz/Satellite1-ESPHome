@@ -1946,7 +1946,9 @@ voice_assistant:
           # tts_remote_sent so a response that stayed local pays no extra latency, AND on a listen
           # window actually following - the vendored get_continue_conversation() (set from
           # INTENT_END's continue_conversation arg and from start_conversation announces, both
-          # before on_end; consumed by the component only after) or the voice sign-in's pending
+          # before on_end; consumed by the component only after; OLSEN: since moDev-2026.12.4-8 it
+          # is the effective decision after the Follow-up Listening filter, so an answer whose
+          # follow-up Off or Smart suppressed pays no guard either) or the voice sign-in's pending
           # window, kept as the explicit belt-and-braces test for that flow. A routed one-shot
           # answer skips the enqueue entirely: no mic opens, so there is nothing to guard, and the
           # 0.2-2s of held ducking and "announcing" state it used to pay disappear. (The literal
