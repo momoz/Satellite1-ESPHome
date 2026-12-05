@@ -9,6 +9,8 @@ external_components:
       path: ../../esphome/components
     components:
       - olsen_wake_capture
+      # Vendored with one OLSEN line (httpd control port), see esphome/components/sendspin/OLSEN_VENDOR.md
+      - sendspin
 
 time:
   - platform: homeassistant
