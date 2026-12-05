@@ -135,8 +135,10 @@ void OlsenWakeCapture::setup() {
     if (this->settings_.speaker > 2)
       this->settings_.speaker = 2;
   }
-  // INGEST-API.md section 5: Training Mode is OFF after reboot.
-  this->settings_.training = 0;
+  // Training Mode keeps its last state across reboots (moDev-2026.12.4-7; before that it was forced
+  // OFF, INGEST-API.md section 5). The optional auto-off number turns it off after N hours.
+  if (this->settings_.training)
+    this->training_since_ms_ = millis();
   if (this->settings_.url[0] == '\0' && !this->default_url_.empty())
     strlcpy(this->settings_.url, this->default_url_.c_str(), OLSEN_URL_LEN);
 
@@ -159,6 +161,17 @@ void OlsenWakeCapture::queue_web_cmd_(uint8_t cmd) {
 }
 
 void OlsenWakeCapture::loop() {
+  if (this->settings_.training && this->auto_off_number_ != nullptr && this->auto_off_number_->has_state()) {
+    const float hours = this->auto_off_number_->state;
+    if (hours >= 1.0f) {
+      const uint32_t limit_ms = static_cast<uint32_t>(hours) * 3600000UL;
+      if (millis() - this->training_since_ms_ >= limit_ms) {
+        ESP_LOGI(TAG, "Training Mode auto-off after %u h", static_cast<unsigned>(hours));
+        this->set_training(false);
+        this->publish_status_("training mode off (auto-off)");
+      }
+    }
+  }
   uint8_t cmds = 0;
   uint8_t speaker = 2;
   std::string url;
@@ -450,6 +463,8 @@ void OlsenWakeCapture::save_settings_() {
 }
 
 void OlsenWakeCapture::set_training(bool on) {
+  if (on && !this->settings_.training)
+    this->training_since_ms_ = millis();
   this->settings_.training = on ? 1 : 0;
   this->save_settings_();
   if (this->training_switch_ != nullptr && this->training_switch_->state != on)
