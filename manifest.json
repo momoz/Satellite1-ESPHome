@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.4-7",
+  "version": "moDev-2026.12.4-8",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.4-7.ota.bin",
-        "md5": "5359adfb5fb7713ed63cebc7e2b05270",
-        "sha256": "1e94a0619b8c56df3fccef7ba5445b220ed3422ffb6c8a331815b553c805b40c",
-        "summary": "moDev-2026.12.4-7: Sendspin fix (MA player), room tag, Uptime/Reset Reason, stop works for the whole answer, Timer Ringing switch, Training Mode remembered + Training Auto-Off, Olsen update feed",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.4-8.ota.bin",
+        "md5": "e31d1241a4bd8d53db171badadc2bd24",
+        "sha256": "59167a335286cb908cb767a0ada99f75ccc8ffb98967ec380182ad0b78bb348f",
+        "summary": "Follow-up Listening select (On / Off / Smart). Smart skips a follow-up when a TV or speaker in the room is playing and closes the window after 3 seconds of silence.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
