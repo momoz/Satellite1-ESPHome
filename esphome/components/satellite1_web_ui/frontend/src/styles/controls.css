@@ -23,6 +23,8 @@
 
 /* The radio mark, on the wake word and pipeline pickers' rows. */
 .ww-opt { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 2px; background: transparent; border-bottom: 1px solid var(--line) !important; font-size: 15px; font-weight: 500; color: var(--text); text-align: left; transition: background .12s; }
+/* OLSEN: the Follow-up Listening options' one-line description under each label. */
+.ww-opt-sub { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
 .ww-opt:not(:disabled):active { background: var(--fill-hover); }
 .ww-mark { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--muted); color: var(--orb-ctl-on); transition: background .15s, border-color .15s; }
 .ww-opt.on .ww-mark { background: var(--orb-ctl); border-color: var(--orb-ctl); }

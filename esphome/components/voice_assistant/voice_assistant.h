@@ -208,6 +208,28 @@ class VoiceAssistant final : public Component {
   // FPH: this getter; see FPH_VENDOR.md.
   bool get_continue_conversation() const { return this->continue_conversation_; }  // FPH:
 
+  // OLSEN: Follow-up Listening (moDev-2026.12.4-8), the per-device answer to "does a listen window
+  // OLSEN: follow this answer?". Home Assistant's INTENT_END continue_conversation is filtered
+  // OLSEN: through it before it lands in continue_conversation_, so get_continue_conversation() above
+  // OLSEN: (and everything that gates on it: the state machine, the tts_routing echo guard, the area
+  // OLSEN: duck hold) reads the effective decision. An explicit start_conversation announce
+  // OLSEN: (assist_satellite.start_conversation / ask_question, voice sign-in) is honored in every
+  // OLSEN: mode. Modes: 0 = On (Home Assistant decides, unchanged), 1 = Off (never follow up after an
+  // OLSEN: answer), 2 = Smart (follow up only while no media player in this device's area is playing,
+  // OLSEN: as last reported by set_followup_media_busy(), and close the window if no speech starts
+  // OLSEN: within the quiet timeout). See config/olsen/followup-listening.yaml.
+  enum FollowupMode : uint8_t { FOLLOWUP_ON = 0, FOLLOWUP_OFF = 1, FOLLOWUP_SMART = 2 };
+  void set_followup_mode(uint8_t mode) { this->followup_mode_ = mode > FOLLOWUP_SMART ? static_cast<uint8_t>(FOLLOWUP_SMART) : mode; }
+  uint8_t get_followup_mode() const { return this->followup_mode_; }
+  void set_followup_media_busy(bool busy) { this->followup_media_busy_ = busy; }
+  bool get_followup_media_busy() const { return this->followup_media_busy_; }
+  void set_followup_quiet_timeout(uint32_t ms) { this->followup_quiet_timeout_ms_ = ms; }
+  // Home Assistant's raw verdict for the last answer, before the mode filtered it (diagnostics).
+  bool get_ha_continue_conversation() const { return this->ha_continue_conversation_; }
+  // True from a Smart quiet-window close until the next start, so the run's trailing
+  // stt-no-text-recognized error is not shown as a fault.
+  bool followup_quiet_expired() const { return this->followup_quiet_expired_; }
+
   void set_use_wake_word(bool use_wake_word) { this->use_wake_word_ = use_wake_word; }
 
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -417,6 +439,15 @@ class VoiceAssistant final : public Component {
   bool run_active_{false};
   bool silence_detection_;
   bool continue_conversation_{false};
+  // OLSEN: Follow-up Listening state, see set_followup_mode().
+  uint8_t followup_mode_{FOLLOWUP_SMART};
+  bool followup_media_busy_{false};
+  bool ha_continue_conversation_{false};
+  bool followup_quiet_armed_{false};
+  bool followup_quiet_expired_{false};
+  uint32_t followup_quiet_timeout_ms_{3000};
+  bool followup_allows_(bool ha_continue);
+  void followup_quiet_reset_();
   bool udp_socket_running_{false};
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   bool wake_word_audio_requested_{false};

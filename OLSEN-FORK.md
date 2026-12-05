@@ -70,6 +70,12 @@ Built from `olsen/web-ui-v2` c0d6343 (merged into `olsen/integration` as cffe441
 - Update feed (section above).
 - Still on ESPHome 2026.12.0b1. 2026.12.0 final was not released when -7 was built (PyPI latest stable 2026.11.2); moving to final is a later build.
 
+## moDev-2026.12.4-8 changes (2026-12-04)
+
+Built from `olsen/followup-listening` (merged into `olsen/integration`), ESPHome 2026.12.0b1. Everything in -7 is kept.
+- Follow-up Listening select (On / Off / Smart, default Smart, restored at boot), in Home Assistant and on the web UI's Wake Words page. Off never re-opens the mic after an answer; Smart re-opens it only when no media player in the device's HA area is playing, and closes it after 3 s without speech. Explicit `start_conversation` questions are honored in every mode. `config/olsen/followup-listening.yaml`, OLSEN lines in the vendored `voice_assistant` (its FPH_VENDOR.md), docs/web-ui.md "Follow-up Listening".
+- The Remote Echo Guard and the area duck hold read the effective follow-up decision.
+
 ## Update feed (since moDev-2026.12.4-7)
 
 Each Sat1's firmware `update` entity reads our own manifest, so HA no longer offers FPH firmware to a custom-flashed Sat1.

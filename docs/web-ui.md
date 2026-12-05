@@ -59,7 +59,7 @@ Five tabs, all on the hash, in this nav order:
 | Route | What it does |
 |---|---|
 | `#/home` | The voice orb (assistant phase, mute, voice volume) and its Customize drawer - the orb's colors, and the LED ring's color, brightness, style and per-moment animations - sensor readings with sparklines and calibration, timers, and the transcript per wake word |
-| `#/wake-word` | Which wake words the device answers to, each with its sensitivity tuner, voice pipeline and Finished Speaking Detection; the wake chime and the stop word |
+| `#/wake-word` | Which wake words the device answers to, each with its sensitivity tuner, voice pipeline and Finished Speaking Detection; the wake chime, the stop word and Follow-up Listening (Olsen builds) |
 | `#/presence` | Live radar plot with zones, or gate energies, and the radar's own settings |
 | `#/audio/<page>` | `announcement-routing` (plain `#/audio` lands here): one Announcement Routing card: the three announcement and ducking levels, then one list of your Home Assistant areas and speakers with an Announce and a Duck box on each row (this device's own row holds "Announce on this device"), then the wake chime, timer ring and echo guard for the speakers ticked to Announce; a Speaker card with the speaker's Channel beside it only while Equalizer isn't listed. `equalizer`, listed only while the running XMOS has the speaker EQ: the speaker EQ, described below, with the speaker's Channel under Built-in Speaker; Basic by default, Advanced on the same URL |
 | `#/settings/<page>` | `device` (facts and buttons), `updates`, `security` (auth token, password), `logs` (live logs, crash reports), `integrations` (Home Assistant side panel), `recovery` (ESP32, XMOS and radar maintenance), `developer` (developer builds only: the XMOS firmware picker, the mic monitor, the TAS2780 amplifier, logs from several devices, the system monitor), `community` |
@@ -922,6 +922,51 @@ fire, and a change made there lasting only until a wake word sets it again. Both
 `unset`, so a device nobody has configured writes nothing and behaves exactly as before; the app
 fills both in on the first change, giving the other slot Home Assistant's current value. Until the
 first sync after Home Assistant connects (about five seconds) there is no `fsd` to write to.
+
+## Follow-up Listening (Olsen builds, since moDev-2026.12.4-8)
+
+When an answer ends with Home Assistant's `continue_conversation`, the satellite opens the mic again
+for a reply. With a TV or a conversation in the room that window hears the room, the agent answers
+it with another question, and the device loops. Follow-up Listening is a per-device choice, stored
+on the device (restored at boot), that filters Home Assistant's verdict:
+
+| Option | What happens after an answer Home Assistant wants to continue |
+|---|---|
+| On | Listens again, as before. Home Assistant decides. |
+| Off | Never listens again; back to wake-word idle when the reply ends. |
+| Smart (default) | Listens again only if no media player in this device's HA area is playing; the window then closes if Home Assistant's VAD hears no speech start within 3 s. |
+
+**Explicit questions are always heard.** An announce with `start_conversation`
+(`assist_satellite.start_conversation`, `ask_question`, the voice sign-in) is honored in all three
+modes and gets Home Assistant's normal window, not the 3 s quiet timeout. Only the follow-up after
+an ordinary answer is filtered, so a follow-up that answer then leads to is filtered again.
+
+**Where it lives.** `config/olsen/followup-listening.yaml` (included by the Olsen training wrapper)
+declares the `followup_listening` template select ("Follow-up Listening" in Home Assistant, options
+`On`, `Off`, `Smart` in that order) and maps it to `followup` in the app's entity map. The app shows
+it as its own card under the Stop Word card on `#/wake-word`, as a three-way radio list, only on
+firmware that has the entity; the copy is `HINTS.followup`, `TEXT.fu_title` and `TEXT.fu_options`
+in `copy.js`. Writes go through the REST select `set`, like the Finished Speaking selects.
+
+**How the decision is made.** The vendored `voice_assistant` component (OLSEN lines, see its
+`FPH_VENDOR.md`) filters `continue_conversation` at `INTENT_END` before storing it, so
+`get_continue_conversation()` is the effective decision everywhere it is read: the component's own
+state machine, the Remote Echo Guard in `common/tts_routing.yaml` (an answer whose follow-up was
+suppressed pays no guard) and the area duck hold in `common/area_ducking.yaml` (it sees the
+assistant go idle and hands volumes back). Home Assistant's raw verdict stays readable as
+`get_ha_continue_conversation()`.
+
+**What "playing" means for Smart.** On each turn's stt-start and again at the end of the command,
+the `followup_media_probe` script asks Home Assistant (the same read-nothing
+`recorder.get_statistics` carrier as the data layer sync, with a `response_template`) for the media
+players in this device's own area, resolved from the MAC by `self_area_jinja` exactly as area
+ducking and the app resolve it. A player counts unless it is off, idle, paused, standby,
+unavailable, unknown or muted (a TV that only reports `on` counts); this device's own entities and
+its own Music Assistant queue are excluded. No entity list is configured anywhere. With no area,
+Home Assistant older than 2025.12 or the actions checkbox off, there is no answer and Smart behaves
+like On with the 3 s quiet window. The window's close is a local `voice_assistant.stop`; Home
+Assistant's trailing `stt-no-text-recognized` error for that run is swallowed, so the ring does not
+flash an error.
 
 ## Crash reports
 

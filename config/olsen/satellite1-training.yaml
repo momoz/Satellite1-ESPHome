@@ -13,3 +13,4 @@ packages:
   sat1: !include ../satellite1.yaml
   olsen_training: !include training-mode.yaml
   olsen_diagnostics: !include diagnostics.yaml
+  olsen_followup: !include followup-listening.yaml
