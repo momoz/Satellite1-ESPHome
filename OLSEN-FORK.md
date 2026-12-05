@@ -57,8 +57,32 @@ Files touched by both Nick's `wake_word_audio` and FPH `feature/web_ui_v2`:
 - `config/common/home_assistant.yaml`, `config/common/timer.yaml` (auto-merged cleanly in the test)
 - `config/common/hat_sensors.yaml` (conflict between FPH develop and web_ui_v2 alone, not caused by Nick)
 
+## moDev-2026.12.4-7 changes (2026-12-04)
+
+Built from `olsen/web-ui-v2` c0d6343 (merged into `olsen/integration` as cffe441), ESPHome 2026.12.0b1.
+- Sendspin: vendored ESPHome `sendspin` (`esphome/components/sendspin`, see its OLSEN_VENDOR.md) with `httpd_ctrl_port = 32773`. web_server and Sendspin both used the default ctrl port 32768, so Sendspin never started and the Music Assistant players were unavailable from -5 on. Re-vendor from the wheel when the ESPHome version changes and keep the one-line port change.
+- Room tag from the MAC suffix (`rooms_by_mac` in `config/olsen/training-mode.yaml`).
+- Upload TX buffer 1 KB so clip headers fit.
+- Diagnostics: `Uptime` and `Reset Reason` entities (`config/olsen/diagnostics.yaml`); `/api/status` on :8088 adds `uptime_s` and `reset_reason`.
+- Stop word armed for the whole answer (port of Voice PE #664): while thinking and from the first instant of the reply. The stop word never starts a conversation.
+- `Timer Ringing` switch exposed, 15-minute auto-stop moved to a restart-mode script (port of Voice PE #677).
+- Training Mode keeps its last state across reboots (was forced off). New `Training Auto-Off` number (config, 0-168 h, default 0 = never): when it is N > 0, Training Mode turns itself off N hours after it was turned on, or after the boot that restored it on. Changing the number takes effect right away; the timer is not saved across reboots, so a reboot restarts the count.
+- Update feed (section above).
+- Still on ESPHome 2026.12.0b1. 2026.12.0 final was not released when -7 was built (PyPI latest stable 2026.11.2); moving to final is a later build.
+
+## Update feed (since moDev-2026.12.4-7)
+
+Each Sat1's firmware `update` entity reads our own manifest, so HA no longer offers FPH firmware to a custom-flashed Sat1.
+- Branch: `olsen/update-feed` on momoz (orphan branch: only `manifest.json`, `manifest-beta.json`, `README.md` and `firmware/*.ota.bin`). momoz/Satellite1-ESPHome is public, so the Sat1s fetch it anonymously.
+- URLs: `https://raw.githubusercontent.com/momoz/Satellite1-ESPHome/refs/heads/olsen/update-feed/manifest.json` (Beta firmware switch on: `manifest-beta.json`). Checked at boot and every 6 h (`config/satellite1.yaml`).
+- Manifest format (ESPHome `update: platform: http_request`): `name`, `version`, `builds[{chipFamily: "ESP32-S3", ota: {path, md5, sha256, summary, release_url}}]`. `path` is relative to the manifest (`firmware/<bin>`); raw.githubusercontent.com serves it with no redirect. HA shows "up to date" when `version` equals the running `moDev-…` version.
+- Publish a new build (after it is flashed, or when you want HA to offer it): on a machine that can push to momoz (Mike's Mac, gh logged in as momoz), with the repo checked out at `olsen/integration`:
+  `scripts/olsen-publish-feed.sh moDev-YYYY.MM.D-N /path/to/sat1-olsen-training-moDev-YYYY.MM.D-N.ota.bin "one-line summary"`
+  It writes both manifests (same build in each), keeps the newest 3 bins, commits and pushes `olsen/update-feed`. Check: `curl -s <manifest URL>` shows the new version, and the bin's md5 matches.
+- Publishing a build makes every Sat1 offer it as an update in HA (Install would OTA it from HA). To roll out by hand instead, flash first and publish after, so HA just shows "up to date".
+
 ## Safety
 
-- The firmware's `update` entity reads FPH's manifest (`FutureProofHomes/Documentation` manifest.json / manifest-beta.json). Installing an update offered there replaces the custom build with FPH firmware. Do not press Install on that update while running a custom build.
+- Since moDev-2026.12.4-7 the firmware's `update` entity reads the Olsen feed (see Update feed), not FPH's manifest. Older custom builds still read `FutureProofHomes/Documentation` manifest.json / manifest-beta.json; installing an update offered there replaces the custom build with FPH firmware, so press Skip, never Install, on a Sat1 running an older custom build.
 - XMOS auto-flash on boot is on (`xmos_auto_flash_on_boot: "true"`). Nick's branch does not change the embedded XMOS version (v1.1.0-beta.2), the same as FPH develop.
 - Keep a known-good OTA image (for example FPH v0.2.1 production or v0.2.2-beta.1) before flashing anything custom.
