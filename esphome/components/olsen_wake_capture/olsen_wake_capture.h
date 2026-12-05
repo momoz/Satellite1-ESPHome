@@ -78,6 +78,9 @@ class OlsenWakeCapture : public Component {
 
   void set_microphone_source(microphone::MicrophoneSource *source) { this->mic_source_ = source; }
   void set_room(const std::string &room) { this->room_ = room; }
+  void add_room_for_mac(const std::string &mac_suffix, const std::string &room) {
+    this->rooms_by_mac_.emplace_back(mac_suffix, room);
+  }
   void set_default_word(const std::string &word) { this->default_word_ = word; }
   void set_web_port(uint16_t port) { this->web_port_ = port; }
   void set_clip_ms(uint32_t ms) { this->clip_ms_ = ms; }
@@ -150,6 +153,7 @@ class OlsenWakeCapture : public Component {
 
   microphone::MicrophoneSource *mic_source_{nullptr};
   std::string room_{"office"};
+  std::vector<std::pair<std::string, std::string>> rooms_by_mac_;
   std::string default_word_{"Hey Jarvis"};
   uint16_t web_port_{8088};
   uint32_t clip_ms_{3000};

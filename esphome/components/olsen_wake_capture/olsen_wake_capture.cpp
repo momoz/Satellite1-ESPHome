@@ -2,6 +2,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/wifi/wifi_component.h"
 
 #include <esp_http_client.h>
@@ -98,6 +99,19 @@ static std::string url_decode(const char *s) {
 
 // ---------------------------------------------------------------- lifecycle
 void OlsenWakeCapture::setup() {
+  if (!this->rooms_by_mac_.empty()) {
+    uint8_t mac[6];
+    get_mac_address_raw(mac);
+    char suffix_buf[7];
+    snprintf(suffix_buf, sizeof(suffix_buf), "%02x%02x%02x", mac[3], mac[4], mac[5]);
+    const std::string suffix(suffix_buf);
+    for (const auto &entry : this->rooms_by_mac_) {
+      if (entry.first == suffix) {
+        this->room_ = entry.second;
+        break;
+      }
+    }
+  }
   this->clip_mutex_ = xSemaphoreCreateMutex();
 
   RAMAllocator<uint8_t> alloc;  // prefers PSRAM

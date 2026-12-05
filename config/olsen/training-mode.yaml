@@ -23,6 +23,13 @@ olsen_wake_capture:
     channels: 1
     gain_factor: 6
   room: ${olsen_room}
+  # Per-device room tag (MAC suffix = the node name suffix, e.g. satellite1-c4e534). Unknown devices use olsen_room.
+  rooms_by_mac:
+    "666584": office
+    "c4e534": game_room
+    "c5aa44": living_room
+    "926cb4": kitchen
+    "8f00fc": master_bedroom
   default_word: "Hey Jarvis"
   web_port: 8088
   clip_duration: 3000ms
