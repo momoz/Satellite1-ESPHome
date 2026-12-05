@@ -6,6 +6,7 @@
 #include "esphome/components/wifi/wifi_component.h"
 
 #include <esp_http_client.h>
+#include <esp_system.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -1080,6 +1081,27 @@ esp_err_t OlsenWakeCapture::handle_root_(httpd_req_t *req) {
   return httpd_resp_send(req, TRAINING_PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
+static const char *reset_reason_str_() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_EXT: return "external_pin";
+    case ESP_RST_SW: return "software_restart";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "interrupt_watchdog";
+    case ESP_RST_TASK_WDT: return "task_watchdog";
+    case ESP_RST_WDT: return "other_watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_JTAG: return "jtag";
+    case ESP_RST_EFUSE: return "efuse";
+    case ESP_RST_PWR_GLITCH: return "power_glitch";
+    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
+    default: return "unknown";
+  }
+}
+
 esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
   auto *self = self_of(req);
   int stored = 0;
@@ -1109,7 +1131,9 @@ esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
   j += "\"last_upload\":\"" + json_escape(last_upload.c_str()) + "\",";
   j += "\"session_active\":" + std::string(session_active ? "true" : "false") + ",";
   j += "\"session_mode\":\"" + json_escape(session_mode.c_str()) + "\",";
-  j += "\"token_set\":" + std::string(self->settings_.token[0] != '\0' ? "true" : "false");
+  j += "\"token_set\":" + std::string(self->settings_.token[0] != '\0' ? "true" : "false") + ",";
+  j += "\"uptime_s\":" + std::to_string(static_cast<unsigned long long>(millis_64() / 1000ULL)) + ",";
+  j += "\"reset_reason\":\"" + std::string(reset_reason_str_()) + "\"";
   j += "}";
   return send_json(req, j);
 }
