@@ -48,3 +48,24 @@ PR the getter upstream to esphome/esphome. Once released, delete this directory 
 momoz/Satellite1-ESPHome `olsen/web-ui-v2` builds with ESPHome 2026.12.0b1 (ESP-IDF 6.1.1), not the 2026.10.2 this was
 vendored from. Re-synced by copying `esphome/components/voice_assistant/` from the 2026.12.0b1 package and re-applying
 exactly the FPH-marked lines above (diff taken against the 2026.10.2 wheel). Nothing else differs from 2026.12.0b1.
+
+## OLSEN Follow-up Listening (moDev-2026.12.4-8)
+
+A second, Olsen-only addition, every line marked `// OLSEN:` / `OLSEN:` in `voice_assistant.h` and
+`voice_assistant.cpp`: a per-device filter on Home Assistant's continue-conversation verdict
+(`config/olsen/followup-listening.yaml`, docs/web-ui.md "Follow-up Listening").
+
+- `set_followup_mode()` (0 On, 1 Off, 2 Smart; default Smart), `set_followup_media_busy()`,
+  `set_followup_quiet_timeout()` (default 3000 ms), `get_ha_continue_conversation()`,
+  `followup_quiet_expired()`.
+- `INTENT_END`: `continue_conversation_ = followup_allows_(arg)`, so the FPH getter above now
+  returns the effective decision. `on_announce` (`start_conversation`) is unchanged in effect: it
+  is honored in every mode and clears the quiet-window state.
+- Smart arms a quiet window when the follow-up's microphone reaches `STREAMING_MICROPHONE`
+  (`set_state_`); `STT_VAD_START` cancels it; if it fires, `request_stop()` closes the turn and the
+  run's trailing error event is swallowed (`followup_quiet_expired_`, cleared by the next
+  `request_start` or announce). Timeout id 6.
+
+Re-sync note: after re-copying the component on an ESPHome bump, re-apply both the FPH block and
+these OLSEN lines (`git diff` against the pre-copy state shows them), and re-check that
+`INTENT_END` still sets the flag before `on_end` and that `STT_VAD_START` is still forwarded.

@@ -21,6 +21,8 @@ static constexpr uint32_t SPEAKER_IDLE_TIMEOUT_ID = 2;
 static constexpr uint32_t TIMER_TICK_INTERVAL_ID = 3;
 static constexpr uint32_t WAKE_WORD_VERDICT_TIMEOUT_ID = 4;
 static constexpr uint32_t RUN_END_TIMEOUT_ID = 5;
+// OLSEN: Smart follow-up quiet window (see followup_allows_)
+static constexpr uint32_t FOLLOWUP_QUIET_TIMEOUT_ID = 6;
 
 // Fallback for a run whose RUN_END never arrives
 static constexpr uint32_t RUN_END_TIMEOUT_MS = 2000;
@@ -779,6 +781,20 @@ void VoiceAssistant::set_state_(State state) {
     this->end_wake_word_audio_stream_();
   }
 #endif
+  // OLSEN: a Smart follow-up turn's microphone is now streaming to Home Assistant. If its VAD reports
+  // no speech start within the quiet timeout, close the window and go back to wake-word idle.
+  if (state == State::STREAMING_MICROPHONE && this->followup_quiet_armed_) {
+    this->followup_quiet_armed_ = false;
+    this->set_timeout(FOLLOWUP_QUIET_TIMEOUT_ID, this->followup_quiet_timeout_ms_, [this]() {
+      if (this->state_ != State::STREAMING_MICROPHONE)
+        return;
+      ESP_LOGI(TAG, "Follow-up: no speech within %" PRIu32 " ms, closing the listen window",
+               this->followup_quiet_timeout_ms_);
+      this->request_stop();
+      // After request_stop(), which clears it with the rest of the follow-up state.
+      this->followup_quiet_expired_ = true;
+    });
+  }
   // Fire on_end now, or once RUN_END or its timeout arrives if Home Assistant's run is still open
   if (state == State::IDLE && this->end_pending_) {
     if (this->run_active_) {
@@ -896,6 +912,8 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
     return;
   }
   if (this->state_ == State::IDLE) {
+    // OLSEN: a fresh start is never a follow-up turn.
+    this->followup_quiet_reset_();
     this->continuous_ = continuous;
     this->silence_detection_ = silence_detection;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -913,6 +931,8 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
 void VoiceAssistant::request_stop() {
   this->continuous_ = false;
   this->continue_conversation_ = false;
+  this->ha_continue_conversation_ = false;
+  this->followup_quiet_reset_();  // OLSEN
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->start_with_detection_ = false;
   this->detection_.detected_at = 0;
@@ -1113,7 +1133,9 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         if (arg.name == "conversation_id") {
           this->conversation_id_ = arg.value;
         } else if (arg.name == "continue_conversation") {
-          this->continue_conversation_ = (arg.value == "1");
+          // OLSEN: Home Assistant's verdict, filtered by Follow-up Listening (see followup_allows_).
+          this->ha_continue_conversation_ = (arg.value == "1");
+          this->continue_conversation_ = this->followup_allows_(this->ha_continue_conversation_);
         }
       }
       this->defer([this]() { this->intent_end_trigger_.trigger(); });
@@ -1215,6 +1237,16 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         });
         return;
       }
+      if (this->followup_quiet_expired_) {
+        // OLSEN: the Smart quiet window closed this follow-up on purpose; Home Assistant answers the
+        // empty audio with an error (stt-no-text-recognized). Not a fault, so no on_error.
+        ESP_LOGD(TAG, "Follow-up closed quietly; ignoring %s", code.c_str());
+        if (this->state_ != State::IDLE) {
+          this->signal_stop_();
+          this->set_state_(State::STOP_MICROPHONE, State::IDLE);
+        }
+        break;
+      }
       ESP_LOGE(TAG, "Error: %s - %s", code.c_str(), message.c_str());
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       this->clear_wake_word_verdict_();
@@ -1247,6 +1279,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
     }
     case api::enums::VOICE_ASSISTANT_STT_VAD_START:
       ESP_LOGD(TAG, "Starting STT by VAD");
+      this->cancel_timeout(FOLLOWUP_QUIET_TIMEOUT_ID);  // OLSEN: speech started, the window stays open
       this->defer([this]() { this->stt_vad_start_trigger_.trigger(); });
       break;
     case api::enums::VOICE_ASSISTANT_STT_VAD_END:
@@ -1327,6 +1360,35 @@ void VoiceAssistant::on_timer_event(const api::VoiceAssistantTimerEventResponse 
   }
 }
 
+// OLSEN: Follow-up Listening filter for Home Assistant's continue_conversation (see voice_assistant.h).
+bool VoiceAssistant::followup_allows_(bool ha_continue) {
+  this->followup_quiet_armed_ = false;
+  if (!ha_continue)
+    return false;
+  switch (this->followup_mode_) {
+    case FOLLOWUP_OFF:
+      ESP_LOGI(TAG, "Follow-up: Home Assistant asked to keep listening; Follow-up Listening is Off");
+      return false;
+    case FOLLOWUP_SMART:
+      if (this->followup_media_busy_) {
+        ESP_LOGI(TAG, "Follow-up: skipped, media is playing in this area (Smart)");
+        return false;
+      }
+      this->followup_quiet_armed_ = this->followup_quiet_timeout_ms_ > 0;
+      ESP_LOGD(TAG, "Follow-up: listening again (Smart, %" PRIu32 " ms to start speaking)",
+               this->followup_quiet_timeout_ms_);
+      return true;
+    default:
+      return true;
+  }
+}
+
+void VoiceAssistant::followup_quiet_reset_() {
+  this->followup_quiet_armed_ = false;
+  this->followup_quiet_expired_ = false;
+  this->cancel_timeout(FOLLOWUP_QUIET_TIMEOUT_ID);
+}
+
 void VoiceAssistant::timer_tick_() {
   for (auto &timer : this->timers_) {
     if (timer.is_active && timer.seconds_left > 0) {
@@ -1352,7 +1414,12 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
         .set_media_url(msg.media_id)
         .set_announcement(true)
         .perform();
+    // OLSEN: an explicit start_conversation (ask_question, voice sign-in) is a question someone
+    // asked on purpose, so every Follow-up Listening mode honors it, and it gets Home Assistant's
+    // normal listen window rather than the Smart quiet timeout.
     this->continue_conversation_ = msg.start_conversation;
+    this->ha_continue_conversation_ = msg.start_conversation;
+    this->followup_quiet_reset_();
 
     // Waiting for playback to start here too, not for it to finish.
     this->start_playback_timeout_(this->tts_playback_start_timeout_);
