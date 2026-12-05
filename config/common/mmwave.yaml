@@ -7,3 +7,15 @@ text_sensor:
     id: radar_detected_text
     satellite1_radar_id: sat1_radar
     name: Radar Detected
+
+# OLSEN (web-ui-v2): FPH web_ui_v2's display-unit switch, referenced by common/web_ui.yaml. Internal (hidden from
+# Home Assistant); the app's radar distance display preference only.
+switch:
+  - platform: template
+    id: distance_display_feet
+    name: "Distance in Feet"
+    icon: "mdi:ruler"
+    internal: true
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF

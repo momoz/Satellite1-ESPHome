@@ -13,7 +13,16 @@ substitutions:
   component_name: Core
 
   esp32_fw_version: dev
+  # OLSEN: kept on the released XMOS v1.1.0-beta.2 that every Sat1 already runs. FPH web_ui_v2 pins the
+  # v1.1.0-dev.25 pre-release (speaker EQ for the Audio > Equalizer page); not adopted, so that page's
+  # EQ has no effect and no XMOS reflash happens on first boot.
   xmos_fw_version: "v1.1.0-beta.2"
+  # Empty embeds the GitHub release named by xmos_fw_version. To embed a local XMOS build instead,
+  # pass absolute paths on the command line along with its version:
+  #   esphome -s xmos_fw_version v1.1.0-dev.8 -s xmos_fw_image /abs/x.factory.bin \
+  #           -s xmos_fw_md5 /abs/x.factory.md5 compile config/satellite1.dev.yaml
+  xmos_fw_image: ""
+  xmos_fw_md5: ""
   # Dashboard/custom builds also flash the embedded XMOS image automatically.
   # Override to "false" for manual flashing; minimum-version validation still applies.
   xmos_auto_flash_on_boot: "true"
@@ -59,6 +68,10 @@ esphome:
 
         - script.execute: refresh_audio_output
 
+        # DACProxy restores the last level, but both mixer gains start at unity, so derive the
+        # whole gain state now that the DAC is set up and the Announcement Volume has restored.
+        - script.execute: audio_gain_reconcile
+
         # If after 10 minutes, the device is still initializing (It did not yet connect to Home Assistant), turn off the init_in_progress variable and run the script to refresh the LED status
         - delay: 10min
         - if:
@@ -78,21 +91,56 @@ dashboard_import:
 
 packages:
   core_board: !include common/core_board.yaml
-  wifi: !include common/wifi_improv.yaml
   sensors: !include common/hat_sensors.yaml
   buttons: !include common/buttons.yaml
   ha: !include common/home_assistant.yaml
   spk: !include common/speaker.yaml
   mp: !include common/media_player.yaml
   va: !include common/voice_assistant.yaml
+  # An inline package purely for where it sits: handing the routing targets their volumes back has
+  # to reach Home Assistant before the calls that play the response on them, and ESPHome runs a
+  # trigger's automations in merge order - so this must be listed ahead of tts_routing, which owns
+  # the other blocks on both triggers below.
+  #
+  # Both triggers, because either can be the one that sends the response. The release is self-gated
+  # and clears its own flag, so being called twice hands the volumes back once; the empty-string test
+  # keeps the intent-progress events that carry no URL from restarting it. Whether this is the right
+  # moment is the script's own decision - see area_ducking.yaml.
+  duck_announce_targets_release_first:
+    voice_assistant:
+      on_intent_progress:
+        - if:
+            condition:
+              lambda: 'return !x.empty();'
+            then:
+              - script.execute: area_duck_release_tts_targets
+      on_tts_end:
+        - script.execute: area_duck_release_tts_targets
+  tts_routing: !include common/tts_routing.yaml
+  area_ducking: !include common/area_ducking.yaml
   timer: !include common/timer.yaml
   led_ring: !include common/led_ring.yaml
+  # Ahead of mmwave, which is where satellite1_radar is configured: the radar tuner is a handler on
+  # this server now and fails config validation without it.
+  web_ui: !include common/web_ui.yaml
+  # The sign-in-by-presence flow's device half: the announcement scripts, the offline wake-word
+  # challenge and the model handback. After web_ui, whose component block dispatches into it.
+  web_ui_login: !include common/web_ui_login.yaml
+  # After web_ui, which declares the component this calls into, and after area_ducking, whose
+  # self_area_jinja it shares so the app and ducking cannot disagree about this device's area.
+  web_ui_ha: !include common/web_ui_ha.yaml
+  # After web_ui_ha, whose rung global and connect gating it rides, and after area_ducking,
+  # whose self_area_jinja it opens with for this device's name. The media footer's Music
+  # Assistant half: the group-members sync and the relayed commands.
+  web_ui_media: !include common/web_ui_media.yaml
+  # The Home page's orb tap and typed messages, and the press-to-talk start the action button
+  # shares with the tap. After web_ui_login and web_ui_ha, whose globals it reads.
+  web_ui_assist: !include common/web_ui_assist.yaml
   mmwave: !include common/mmwave.yaml
   sendspin: !include common/sendspin.yaml
 
   ## OPTIONAL COMPONENTS
   # debug: !include common/debug.yaml
-  # developer: !include common/developer.yaml
 
 fusb302b:
   id: pd_fusb302b
@@ -153,12 +201,21 @@ satellite1:
           state: !lambda 'return id(satellite1_id).status_string();'
       - delay: 1s
       - script.execute: control_leds
+      # The XMOS firmware picker hands its pin to xflash from its own setup(), and a unit without a
+      # radar reaches that only after the radar's 3s detection wait, well after the XMOS answers.
+      # Deciding before setup finishes reads "not pinned" and flashes the built-in image over the
+      # picked one.
+      - wait_until:
+          condition:
+            lambda: return App.is_setup_complete();
+          timeout: 20s
       - if:
           condition:
             - lambda: return ${xmos_auto_flash_on_boot};
             - lambda: return id(init_in_progress);
             - lambda: return id(xflash).has_image_embedded();
             - lambda: return !id(xflash).match_embedded(id(satellite1_id).xmos_fw_version);
+            - lambda: return !id(xflash).custom_image_pinned();
             - lambda: return !id(xflash).flash_attempted_this_boot();
             - lambda: return !id(xflash).boot_flash_pending();
           then:
@@ -178,10 +235,12 @@ satellite1:
 memory_flasher:
   - platform: satellite1
     id: xflash
+    # OLSEN: v1.1.0-beta.2 passes the minimum-version check, so the FPH bypass is off.
+    skip_version_check: false
     embed_flash_image:
       image_version: ${xmos_fw_version}
-      image_file: https://github.com/FutureProofHomes/Satellite1-XMOS/releases/download/${xmos_fw_version}/satellite1_xmos.factory.bin
-      md5_file: https://github.com/FutureProofHomes/Satellite1-XMOS/releases/download/${xmos_fw_version}/satellite1_xmos.factory.md5
+      image_file: ${ xmos_fw_image or "https://github.com/FutureProofHomes/Satellite1-XMOS/releases/download/" ~ xmos_fw_version ~ "/satellite1_xmos.factory.bin" }
+      md5_file: ${ xmos_fw_md5 or "https://github.com/FutureProofHomes/Satellite1-XMOS/releases/download/" ~ xmos_fw_version ~ "/satellite1_xmos.factory.md5" }
 
     on_flashing_start:
       then:

@@ -208,11 +208,21 @@ bool DACProxy::invalidate_output_() {
 
 void DACProxy::refresh_output() {
   this->output_dirty_ = true;
+  this->recovery_held_ = false;
   if (this->setup_was_called_)
     this->safe_stop_confirmed_ = this->invalidate_output_();
 }
 
 void DACProxy::notify_supply_changed() { this->refresh_output(); }
+
+void DACProxy::request_recovery(bool until_level_lowered) {
+  if (until_level_lowered) {
+    this->recovery_held_ = true;
+    this->recovery_level_ = this->level();
+  } else if (this->output_phase() == DACOutputPhase::FAILED) {
+    this->refresh_output();
+  }
+}
 
 void DACProxy::fail_output_() {
   this->safe_stop_confirmed_ = this->invalidate_output_();
@@ -300,9 +310,9 @@ void DACProxy::dump_config() {
   ESP_LOGCONFIG(TAG, "  Routing: %s, requested mask=%u, effective mask=%u, committed mask=%u, settings valid=%s",
                 this->automatic_routing() ? "automatic" : "manual", this->requested_outputs(),
                 this->effective_outputs(), this->active_mask_, YESNO(this->routing_settings_valid_));
-  ESP_LOGCONFIG(TAG, "DAC Proxy: selected=%s, target volume=%.2f, target muted=%s, audio ready=%s",
+  ESP_LOGCONFIG(TAG, "DAC Proxy: selected=%s, target volume=%.2f, target muted=%s, level=%.2f, audio ready=%s",
                 this->active_dac == SPEAKER ? "speaker" : "line-out", this->target_volume_, YESNO(this->target_muted_),
-                YESNO(this->audio_ready()));
+                this->level(), YESNO(this->audio_ready()));
   ESP_LOGCONFIG(TAG, "  Speaker volume limits: %.1f to %.1f dB", this->volume_limits_.speaker.min_db,
                 this->volume_limits_.speaker.max_db);
   ESP_LOGCONFIG(TAG, "  Line-out volume limits: %.1f to %.1f dB", this->volume_limits_.line_out.min_db,
@@ -364,8 +374,12 @@ bool DACProxy::apply_mute_(audio_dac::AudioDac *dac, AppliedState &state, bool m
 }
 
 float DACProxy::output_volume_(DacOutput output) const {
-  return output == this->active_dac || this->volume_state_ == nullptr ? this->target_volume_
-                                                                      : this->volume_state_->output_volume(output);
+  const float level = this->level();
+  if (output == this->active_dac || this->volume_state_ == nullptr)
+    return level;
+  // A dual route's other output keeps its own stored volume and moves with the reconciler's offset
+  // from the media volume, so an announcement lift or a mute reaches both outputs.
+  return clamp(this->volume_state_->output_volume(output) + (level - this->target_volume_), 0.0f, 1.0f);
 }
 
 bool DACProxy::reconcile_(bool allow_output) {
@@ -373,7 +387,7 @@ bool DACProxy::reconcile_(bool allow_output) {
   const bool permitted = allow_output && this->parent_ != nullptr && this->parent_->audio_available() &&
                          this->requested_dac_ == this->active_dac && this->active_mask_ != 0 &&
                          this->active_mask_ == this->effective_outputs();
-  const bool muted = !permitted || this->target_muted_;
+  const bool muted = !permitted;
   // Driver caches can change before a failed write, so only successful calls confirm applied state.
   for (auto *dac : {this->tas2780_, this->pcm5122_}) {
     if (dac == nullptr)
@@ -571,6 +585,38 @@ bool DACProxy::set_volume(float volume) {
   return success;
 }
 float DACProxy::volume() { return this->target_volume_; }
+
+bool DACProxy::set_level(float level) {
+  if (!this->setup_was_called_ || !std::isfinite(level))
+    return false;
+  this->level_ = clamp(level, 0.0f, 1.0f);
+  this->level_set_ = true;
+  if (this->recovery_held_ && this->level_ < this->recovery_level_) {
+    this->recovery_held_ = false;
+    if (this->output_phase() == DACOutputPhase::FAILED) {
+      ESP_LOGI(TAG, "Level lowered after repeated DAC shutdowns; preparing the output again");
+      this->refresh_output();
+    }
+  }
+  // Outside READY the output is held muted, and the READY transition applies the stored level.
+  if (this->output_phase() != DACOutputPhase::READY)
+    return true;
+  const bool success = this->reconcile_(true);
+  if (!success)
+    this->fail_output_();
+  return success;
+}
+
+float DACProxy::level() const {
+  if (this->level_set_)
+    return this->level_;
+  return this->target_muted_ ? 0.0f : this->target_volume_;
+}
+
+float DACProxy::volume_span_db() const {
+  const auto &limits = this->active_dac == SPEAKER ? this->volume_limits_.speaker : this->volume_limits_.line_out;
+  return limits.max_db - limits.min_db;
+}
 
 }  // namespace satellite1
 }  // namespace esphome

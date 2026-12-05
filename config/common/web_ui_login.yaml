@@ -1,0 +1,294 @@
+# The device side of the web app's sign-in-by-presence flow. The session gate in satellite1_web_ui
+# owns the window itself (who asked, what the secret is, what approves it); this file owns
+# everything with a speaker, a microphone or an LED in it: announcing the spoken code through Home
+# Assistant, speaking the offline challenge from embedded clips, opening the mic for the code, and
+# handing the wake models back afterwards. The dispatch lives on the component block in
+# common/web_ui.yaml; these are the scripts it calls.
+#
+# The two voice modes, and why they differ:
+#
+# Online (mode "code"): Home Assistant is connected, so the device announces a random four-digit
+# code through its own assist_satellite entity and opens the mic. The transcript comes back through
+# on_stt_end in common/voice_assistant.yaml, which offers it to the gate before anything else sees
+# it - a match approves the window, and either way the pipeline is stopped so the code never
+# reaches the conversation agent, and the utterance never reaches the app's Voice card.
+#
+# Offline (mode "seq"): no Home Assistant means no TTS and no STT, so the challenge is built from
+# what the firmware can hear on its own. The three compiled wake models - Hey Jarvis, Okay Nabu
+# and the internal "stop" - are a three-symbol alphabet; the gate picks a random six-symbol
+# sequence (SG_SEQ_LEN - 729 combinations), the login page displays it as ordered chips that
+# un-bold as each word lands (the ring blips green in step), and this file plays one embedded prompt
+# ("To sign in, press the action button, or say the wake words on your screen") pointing the
+# person at them. The device no longer recites the words themselves (owner decision, September 23
+# 2026 - the on-screen chips carry the sequence, and the per-word clips both played jittery and
+# were redundant once displayed). The models arm after the prompt drains, and every firing during
+# the window is consumed as a symbol by the hook in voice_assistant.yaml instead of starting the
+# assistant. A perfect answer approves the moment its third word lands; anything short of perfect
+# is judged only after eight seconds of silence, in one verdict, so a wrong guess's timing never
+# reveals which symbol missed. The match is anchored to the first three symbols heard, which is
+# what makes counting upward through the answer worthless either way.
+
+globals:
+  # What the LED chain reads: true from window open to window close, driving the breathe effect in
+  # common/led_ring.yaml at a priority below mute, timers and the ring's warning states.
+  - id: login_window_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  # Pins the approval's green sweep in the LED chain for its 1.5 seconds: the voice pipeline that
+  # carried the spoken code tears down right as the window closes, and its phase changes re-run
+  # control_leds - a flash issued as a bare turn_on was repainted mid-celebration. Raised and
+  # cleared by the close handler in common/web_ui.yaml; read by the chain in common/led_ring.yaml.
+  - id: login_success_flash
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  # The current window's spoken code, stored when the window opens so every re-prompt can rebuild
+  # the same message. It lives here rather than being passed as a script parameter because the
+  # re-arm is fired from the voice assistant's on_end, which has no parameter to carry it.
+  - id: login_code_value
+    type: std::string
+    restore_value: no
+
+  # Why the next prompt is happening: false means a fresh window or a listen that heard nothing
+  # (repeat the welcome), true means the gate rejected a spoken attempt (say so, then repeat the
+  # code - the same code; a wrong guess must not reroll the answer). Set by on_stt_end in
+  # common/voice_assistant.yaml, read and cleared by login_code_converse. A global rather than a
+  # parameter because the two re-arm paths (on_stt_end and the assistant's on_end) both fire after
+  # a mismatch and the later one would overwrite a parameter with its own idea of why.
+  - id: login_code_retry
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  # Whether the window-open handler in common/web_ui.yaml lifted the software mute to run a voice
+  # mode, so the window-close handler can put it back. The lift is temporary by design: the person
+  # who muted the device decided it, and an unauthenticated sign-in request must not be able to
+  # override that decision beyond the window it needed the microphone for.
+  - id: login_lifted_mute
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  # Whether login_announce_seq has touched the wake models, and what it found before it did. The
+  # restore script puts these exact states back, with one exception the comment there explains.
+  - id: login_models_armed
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: login_prior_jarvis
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: login_prior_nabu
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: login_prior_stop
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+# The offline challenge's one prompt ("To sign in, press the action button, or say the wake words
+# on your screen"), embedded at build time like every other device sound. Encoded exactly like the
+# sounds that play smoothly - 48kHz stereo MP3 at 128kbps, loudness-normalized - because its
+# predecessor, a 16kHz mono WAV, played back jittery on hardware (owner report, September 23 2026).
+# The old per-word clips (login_word_*.wav) are gone with the recital they served; the login page's
+# chips carry the sequence now. ~96KB of flash.
+audio_file:
+  - id: login_seq_prompt_sound
+    file: ../sounds/login_seq_prompt.mp3
+
+script:
+  # Online mode: announce the code, then open the mic.
+  #
+  # The announcement rides this device's own assist_satellite entity, resolved by MAC the same way
+  # area_ducking.yaml resolves the device - the entity id is Home Assistant's to mint and cannot be
+  # hardcoded. If the action fails (actions checkbox unticked mid-probe, no satellite entity, an HA
+  # hiccup), the watchdog at the bottom of the script notices no announcement ever started and
+  # downgrades the window to the offline challenge, which announces from the embedded clips - the
+  # gate's mode selection already avoids code mode when the actions probe says blocked, so this is
+  # the second net, not the first.
+  # Speak the code and listen for the reply, as one coordinated turn.
+  #
+  # assist_satellite.start_conversation, not assist_satellite.announce plus voice_assistant.start.
+  # announce only speaks; the separate voice_assistant.start that used to follow it did not reliably
+  # open a listening turn on a device Home Assistant drives as an assist_satellite - the two steps
+  # were uncoordinated, so the prompt played but the reply was never captured and the window idled to
+  # its timeout. start_conversation is the action built for exactly this: it speaks start_message and
+  # then opens a listening turn through the same assist_satellite layer, so the reply runs the
+  # device's pipeline and reaches on_stt_end (common/voice_assistant.yaml), which hands it to the
+  # gate. Guarded so a re-arm cannot stack a second conversation or fire against muted mics.
+  - id: login_code_converse
+    mode: restart
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(web_ui_app)->login_voice_pending();'
+              - not: voice_assistant.is_running
+              - lambda: return !id(satellite1_id).microphone_mute().effectively_muted(millis());
+          then:
+            - logger.log:
+                level: INFO
+                format: "Login: speaking the code and listening (start_conversation)"
+            - homeassistant.action:
+                action: assist_satellite.start_conversation
+                data_template:
+                  entity_id: >-
+                    {% set ns = namespace(e='') %}
+                    {% for s in states.assist_satellite %}
+                      {% set d = device_id(s.entity_id) %}
+                      {% if not ns.e and d and (mac | lower) in device_attr(d, 'connections') | map(attribute=1) | list %}
+                        {% set ns.e = s.entity_id %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.e }}
+                  # Two prompts, one code. The digits are joined with commas - and one more comma
+                  # before the first digit - so TTS reads "the code, 7, 8, 7, 0" as four digits
+                  # rather than a number. `retry` picks the wrong-code phrasing after a rejected
+                  # attempt; the code itself never changes within a window.
+                  start_message: >-
+                    {% if retry | int %}Your voice code was wrong. Please press the action button,
+                    or say the code, {{ code | list | join(', ') }}.{% else %}Welcome to Satellite
+                    1. To sign in, press the action button on your device, or say the code,
+                    {{ code | list | join(', ') }}.{% endif %}
+                  # No chime ahead of the prompt - the words are the announcement. Written as a
+                  # template, not the literal "false": ESPHome ships every service-data value as a
+                  # string, and start_conversation validates preannounce as a strict boolean - the
+                  # string "false" fails that validation and Home Assistant rejects the whole call,
+                  # which played as "the announcement never happens". Rendering {{ false }} hands
+                  # HA a native boolean.
+                  preannounce: "{{ false }}"
+                variables:
+                  mac: !lambda 'return esphome::get_mac_address_pretty();'
+                  code: !lambda 'return id(login_code_value);'
+                  retry: !lambda 'return id(login_code_retry) ? 1 : 0;'
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "Sign-in conversation failed; the window still accepts the button and password"
+            # The reason has been spoken; the next prompt is a welcome again unless another
+            # mismatch says otherwise.
+            - lambda: 'id(login_code_retry) = false;'
+            # The announcement watchdog. on_error above only fires when Home Assistant *reports* an
+            # error - and the failure that matters most (the actions checkbox off) is a silent
+            # drop: no response, no error, no announcement. So watch for the effect instead: the
+            # conversation's prompt plays through this device's own media player as an
+            # announcement, and if none has started within the timeout, the call is judged lost and
+            # the gate downgrades the window to the offline challenge (or button-only), resets the
+            # deadline and re-fires the open event - which re-enters the dispatch in
+            # common/web_ui.yaml and announces the new challenge from the embedded clips. Guarded
+            # on login_voice_pending so a window that was approved, cancelled or expired while we
+            # waited stays untouched; the downgrade itself fires at most once per window because
+            # the mode leaves "code" with it. Seven seconds covers a slow pipeline's TTS
+            # generation; a false trip costs a working local challenge, not a dead end.
+            - wait_until:
+                condition:
+                  media_player.is_announcing:
+                    id: external_media_player
+                timeout: 7s
+            - if:
+                condition:
+                  and:
+                    - lambda: 'return id(web_ui_app)->login_voice_pending();'
+                    - not:
+                        media_player.is_announcing:
+                          id: external_media_player
+                then:
+                  - lambda: 'id(web_ui_app)->downgrade_login_window();'
+
+  # Another turn, after a mismatch (from on_stt_end) or a silent listen that timed out (from the
+  # voice assistant's on_end). The delay lets the previous run fully end before the guard in
+  # login_code_converse re-checks is_running. The gate closes the window on the third miss or at
+  # timeout, at which point login_voice_pending() reads false and this stays quiet.
+  - id: login_code_relisten
+    mode: restart
+    then:
+      - delay: 1200ms
+      - script.execute: login_code_converse
+
+  # Offline mode: play the embedded prompt, then arm the models and listen. The sequence itself is
+  # never spoken - the login page shows it as ordered chips (the gate serves it to the window's
+  # owner), and the prompt just points the person at their screen.
+  #
+  # Model handling: prior states are saved first and handed back by login_models_restore when the
+  # window closes. The disable-during-playback that guarded the old word clips (the device must not
+  # hear itself say "Hey Jarvis") is kept even though the new prompt contains no wake words - it
+  # costs nothing when the states already match, and it keeps the invariant local to this script
+  # rather than to the current recording's wording. Enables and disables are gated on is_enabled()
+  # because each write costs an NVS save, per the component's own discipline.
+  - id: login_announce_seq
+    mode: restart
+    then:
+      - lambda: |-
+          id(login_prior_jarvis) = id(hey_jarvis).is_enabled();
+          id(login_prior_nabu) = id(okay_nabu).is_enabled();
+          id(login_prior_stop) = id(stop).is_enabled();
+          id(login_models_armed) = true;
+          if (id(hey_jarvis).is_enabled()) id(hey_jarvis).disable();
+          if (id(okay_nabu).is_enabled()) id(okay_nabu).disable();
+          if (id(stop).is_enabled()) id(stop).disable();
+      - script.execute:
+          id: play_sound
+          priority: true
+          sound_file: "login_seq_prompt_sound"
+      - delay: 300ms
+      - wait_until:
+          condition:
+            not:
+              media_player.is_announcing:
+                id: external_media_player
+          timeout: 10s
+      # Listening phase. start_micro_wake_word is for the device that has never seen Home
+      # Assistant - on_client_connected is what normally starts the detector, and a never-connected
+      # device would otherwise have nothing running to hear the answer. Idempotent when it already
+      # is, and gated on XMOS readiness like every other start (voice_assistant.yaml).
+      - script.execute: start_micro_wake_word
+      - lambda: |-
+          if (!id(hey_jarvis).is_enabled()) id(hey_jarvis).enable();
+          if (!id(okay_nabu).is_enabled()) id(okay_nabu).enable();
+          if (!id(stop).is_enabled()) id(stop).enable();
+
+  # One correct challenge word: a short green blip over the breathe (owner request, September 23
+  # 2026), the in-room twin of the page's un-bolding chips. Fired from on_wake_word_detected in
+  # common/voice_assistant.yaml when the gate says the symbol kept the answer on track. restart so
+  # words said in quick succession each restart the blip; the control_leds at the end hands the
+  # ring back to whatever the chain says now - the breathe mid-answer, or the pinned success sweep
+  # when the blip's word was the last one.
+  - id: login_symbol_flash
+    mode: restart
+    then:
+      - light.turn_on:
+          id: voice_assistant_leds
+          brightness: 66%
+          red: 0%
+          green: 100%
+          blue: 15%
+          effect: none
+      - delay: 400ms
+      - script.execute: control_leds
+
+  # Hands the wake models back to whatever the window found. One deliberate exception: the stop
+  # model is armed by a ringing timer independently (see timer.yaml), so if a timer began ringing
+  # mid-window, "restore to disabled" would break silencing it by voice - the ring wins.
+  - id: login_models_restore
+    then:
+      - if:
+          condition:
+            lambda: 'return id(login_models_armed);'
+          then:
+            - lambda: |-
+                id(login_models_armed) = false;
+                if (id(hey_jarvis).is_enabled() != id(login_prior_jarvis)) {
+                  id(login_prior_jarvis) ? id(hey_jarvis).enable() : id(hey_jarvis).disable();
+                }
+                if (id(okay_nabu).is_enabled() != id(login_prior_nabu)) {
+                  id(login_prior_nabu) ? id(okay_nabu).enable() : id(okay_nabu).disable();
+                }
+                const bool want_stop = id(login_prior_stop) || id(timer_ringing).state;
+                if (id(stop).is_enabled() != want_stop) {
+                  want_stop ? id(stop).enable() : id(stop).disable();
+                }

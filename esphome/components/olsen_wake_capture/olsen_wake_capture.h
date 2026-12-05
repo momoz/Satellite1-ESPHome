@@ -88,6 +88,7 @@ class OlsenWakeCapture : public Component {
   void set_training_switch(switch_::Switch *s) { this->training_switch_ = s; }
   void set_speaker_select(select::Select *s) { this->speaker_select_ = s; }
   void set_url_text(text::Text *t) { this->url_text_ = t; }
+  void set_token_text(text::Text *t) { this->token_text_ = t; }
   void set_clip_count_sensor(sensor::Sensor *s) { this->clip_count_sensor_ = s; }
   void set_status_sensor(text_sensor::TextSensor *s) { this->status_sensor_ = s; }
 
@@ -144,6 +145,7 @@ class OlsenWakeCapture : public Component {
   static esp_err_t handle_clips_(httpd_req_t *req);
   static esp_err_t handle_clip_(httpd_req_t *req);
   static esp_err_t handle_delete_(httpd_req_t *req);
+  static esp_err_t handle_record_(httpd_req_t *req);
   static esp_err_t handle_retry_(httpd_req_t *req);
 
   microphone::MicrophoneSource *mic_source_{nullptr};
@@ -188,6 +190,11 @@ class OlsenWakeCapture : public Component {
   switch_::Switch *training_switch_{nullptr};
   select::Select *speaker_select_{nullptr};
   text::Text *url_text_{nullptr};
+  // The token is never published. While one is saved, the text entity shows this placeholder (so Home
+  // Assistant does not read "unknown" after every reboot and look as if it was lost); writing the
+  // placeholder back is ignored.
+  text::Text *token_text_{nullptr};
+  void publish_token_state_();
   sensor::Sensor *clip_count_sensor_{nullptr};
   sensor::Sensor *clips_sent_sensor_{nullptr};
   std::string default_url_;

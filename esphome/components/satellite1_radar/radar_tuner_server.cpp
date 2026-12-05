@@ -462,7 +462,10 @@ void RadarTunerServer::start() {
     return;
 
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-  config.server_port = 80;
+  // OLSEN (web-ui-v2): port 80 belongs to web_server now; the legacy tuner lives on 8080 with its own
+  // control port (olsen_wake_capture uses 32766 and 32769-32771).
+  config.server_port = 8080;
+  config.ctrl_port = 32772;
   config.max_uri_handlers = 12;
   config.max_open_sockets = 2;
   config.backlog_conn = 5;
@@ -547,7 +550,7 @@ void RadarTunerServer::start() {
   reboot.user_ctx = this;
   httpd_register_uri_handler(server_, &reboot);
 
-  ESP_LOGI(TAG_RT, "Radar tuner server started on port 80");
+  ESP_LOGI(TAG_RT, "Radar tuner server started on port 8080");
 }
 
 void RadarTunerServer::stop() {

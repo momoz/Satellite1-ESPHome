@@ -1,0 +1,656 @@
+####################################################################################################
+# The device's own web server.
+#
+# Until now nothing in config/ declared web_server:. The radar tuner ran its own esp_http_server on
+# port 80 behind the "Radar Tuner WebUI" switch, and satellite1_radar faked USE_WEBSERVER so Home
+# Assistant would offer a "Visit device" link to it. This file replaces all of that with the real
+# component, which the tuner is now a handler on and which the on-device web app builds on.
+#
+# A note on the port and iOS, because it was chased in the wrong direction once and the record should
+# save the next person the trip. The server is on 80.
+#
+# iOS Safari, with iCloud Private Relay on, shows a full-page "This Connection Is Not Private"
+# interstitial before it will connect to some cleartext-HTTP destinations. It looks like an HTTP or a
+# port problem and is neither: the trigger is that the destination is on a *different subnet from the
+# iPhone*. Private Relay leaves the phone's own local subnet alone and engages for everything else,
+# and for off-subnet cleartext HTTP to a private IP it cannot protect, it warns. Pinned down on
+# hardware: with the device and Home Assistant on the same port and scheme, HA (same subnet as the
+# phone) loaded clean while the device (on an IoT VLAN) warned - IP or .local made no difference, and
+# neither did moving the port from 80 to 8080 to 8123. Nothing the server does can change it, because
+# the interstitial is shown before any byte is exchanged. So the port earns nothing by being unusual,
+# and 80 is the friendlier choice - http://<device>/ with no port to type. The real fixes for a
+# segmented network are documented in docs/web-ui.md: turn off "Limit IP Address Tracking" for that
+# Wi-Fi, put the phone on the device's subnet, or front the device with an HTTPS reverse proxy.
+#
+# No auth: block. Authentication moved into satellite1_web_ui's session gate: browsers sign in once
+# - password, or a press of the action button, or a spoken challenge - and hold a 90-day cookie, so
+# iOS stops demanding credentials on every visit (it never saves HTTP-auth logins). The same
+# username and password still work as HTTP digest for curl and scripts; the gate checks them
+# itself. Do not re-add an auth: block: web_server_base would wrap every handler in a digest
+# middleware *behind* the cookie check and lock every signed-in browser out. The component's config
+# validation refuses it with this explanation.
+#
+# Turning the server on hands the network every entity this device has, so read the notes below
+# before changing anything here.
+####################################################################################################
+
+substitutions:
+  web_ui_username: satellite1
+
+  # Leave empty and the device invents a password on first boot and remembers it - see the on_boot
+  # block below. Set it to share one password across a fleet, which is the only reason to: ten
+  # Satellite1s otherwise mean ten different passwords to look up.
+  #
+  # The value is pasted into a C++ string literal, so a quote or a backslash in it breaks the build.
+  web_ui_password: ""
+
+globals:
+  # Owns the password's storage for the life of the process. The session gate copies what it is
+  # handed, but this global is also what the Web UI Password sensor publishes from, and keeping one
+  # authoritative copy beats reasoning about two. Never assigned after the on_boot block.
+  - id: web_ui_password_value
+    type: std::string
+    restore_value: true
+    max_restore_data_length: 32
+
+  # Gates the Web UI switch's actions until the on_boot block at 200 below has applied the
+  # restored state. The switch restores long before WebServer::setup() takes its init()
+  # reference, and a deinit() fired that early would underflow web_server_base's refcount.
+  - id: web_ui_listener_ready
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  # Whether the listener is running, so the switch's actions are idempotent. HA re-sends turn_on
+  # for a switch that is already on; without this guard that would take a second init() reference
+  # the next turn_off could never release.
+  - id: web_ui_listener_on
+    type: bool
+    restore_value: no
+    initial_value: 'true'
+
+esphome:
+  on_boot:
+    # 600 is after globals restore (DATA, 800) and before WebServer::setup() starts listening
+    # (WIFI - 1.0f, 249), so no request can ever be served against the placeholder password.
+    - priority: 600.0
+      then:
+        - lambda: |-
+            // A per-device password that is not a secret is worse than none, because it looks like
+            // security. The MAC is the obvious source and is exactly that: anyone who can reach the
+            // device can already read its MAC off the network. So this is random on first boot and
+            // persisted, which costs the customer one lookup in Home Assistant and is genuinely
+            // unguessable.
+            //
+            // Alphabet drops l, 1, 0 and o. This is a value people read off a screen and type into
+            // a browser prompt.
+            //
+            // Both names are prefixed because this lambda is pasted into main.cpp after the whole
+            // ESP-IDF define soup: an earlier draft called the first one CONFIGURED and hit a
+            // predefined macro of that name.
+            static const std::string WEB_UI_YAML_PASSWORD{"${web_ui_password}"};
+            if (!WEB_UI_YAML_PASSWORD.empty()) {
+              id(web_ui_password_value) = WEB_UI_YAML_PASSWORD;
+            } else if (id(web_ui_password_value).empty()) {
+              static const char WEB_UI_PASSWORD_ALPHABET[] = "abcdefghijkmnpqrstuvwxyz23456789";
+              std::string generated;
+              generated.reserve(12);
+              for (int i = 0; i < 12; i++) {
+                generated.push_back(
+                    WEB_UI_PASSWORD_ALPHABET[esphome::random_uint32() % (sizeof(WEB_UI_PASSWORD_ALPHABET) - 1)]);
+              }
+              id(web_ui_password_value) = generated;
+            }
+
+            // To the session gate, not to web_server_base: the gate owns authentication now -
+            // cookie sessions for browsers, the same digest check for curl and scripts - and
+            // web_server_base must never see a username, because Credentials::is_set() is what
+            // decides whether later handlers get wrapped in the digest middleware the gate
+            // replaces. Priority 600 puts this after the restore above and before the gate
+            // computes its session token at setup priority 250.
+            //
+            // The third argument marks a YAML-pinned password: this block re-imposes it on every
+            // boot, so the app's change-password endpoint refuses (and the form hides via the
+            // state payload's pw_fixed) rather than accepting a change that would silently revert.
+            id(web_ui_app)->set_credentials("${web_ui_username}", id(web_ui_password_value),
+                                            !WEB_UI_YAML_PASSWORD.empty());
+            id(web_ui_password_text).publish_state(id(web_ui_password_value));
+
+    # The on-demand listener. 200 runs after WebServer::setup() has taken web_server_base's one
+    # permanent init() reference - the reference that kept the server always-on. This applies the
+    # restored switch state once: deinit() at refcount zero stops httpd and frees its task stack,
+    # socket table and listener mailbox (~8KB); init() re-adds every registered handler, so the
+    # app and the radar tuner come back whole.
+    - priority: 200.0
+      then:
+        - lambda: |-
+            id(web_ui_listener_ready) = true;
+            if (!id(web_ui_enabled).state) {
+              id(web_ui_listener_on) = false;
+              web_server_base::global_web_server_base->deinit();
+              ESP_LOGI("web_ui", "Web UI switch is off; HTTP listener stopped");
+            }
+
+web_server:
+  id: web_ui_server
+  # 80, the default HTTP port, so the app is reached at a bare http://<device>/ with no port to type.
+  # The port does not affect the iOS Private Relay interstitial (see the header); there is no reason
+  # to serve anywhere else.
+  port: 80
+
+  # Version 2 rather than 3 (900KB of embedded frontend) or 1 (deprecated, removed in 2027.1.0).
+  #
+  # local: true is not a preference. Every version defaults css_url and js_url to oi.esphome.io, and
+  # a device that has to reach the internet to render its own settings page is not a device people
+  # can trust in a closet. Everything ships in the firmware.
+  version: 2
+  local: true
+
+  # The web app is meant to show controls the Home Assistant UI deliberately does not, so entities
+  # marked internal: true still have to reach it. Nothing depends on this yet; it is set here
+  # because it belongs with the rest of the server's shape.
+  include_internal: true
+
+  log: true
+
+  # The device already has ESPHome OTA and safe_mode. A second, browser-facing firmware upload form
+  # is attack surface with nothing behind it.
+  ota: false
+
+  # No auth: block, deliberately - see the header. The session gate in satellite1_web_ui fronts
+  # every handler on this server, including the entity REST API and /events, and speaks both cookie
+  # sessions and the old digest credentials.
+
+  # web_server (2025.11+) refuses cross-origin browser requests to the entity REST API unless the
+  # origin is allowed here - a CSRF guard for devices whose POSTs are unauthenticated. Ours are
+  # not: the session gate above denies every entity request that lacks a session cookie, a ?key=
+  # bearer or digest credentials, so origin enforcement adds nothing here - and it would break the
+  # single-origin device switcher, where a peer Satellite1's page (an origin that cannot be listed,
+  # because every home's device names and DHCP leases differ) drives this device's entities with a
+  # key. The wildcard therefore delegates the whole question to the gate, which is where the actual
+  # security lives. A forged cross-site POST from some malicious page gets no key (it lives in the
+  # peer page's memory) and no cookie (SameSite=Lax withholds it from cross-site POSTs), so the
+  # gate answers 401 exactly as it would for curl without credentials.
+  allowed_origins: ["*"]
+
+# The on-device web app. Registers at setup_priority::WIFI (250) so it lands ahead of web_server
+# (WIFI - 1.0f = 249) in web_server_base's handler vector and answers "/" instead of ESPHome's own
+# dashboard. It is also served at /ui/, which is the canary if that ordering ever regresses.
+satellite1_web_ui:
+  id: web_ui_app
+
+  # Timers and the assistant's phase, for GET /api/sat1/voice. Neither is an entity: get_timers() is
+  # a plain vector on the voice_assistant component, and the phase is the `voice_assistant_phase`
+  # global that voice_assistant.yaml already maintains from its own triggers - read here rather than
+  # mirrored into a text_sensor, so there is only ever one copy to go stale.
+  voice_assistant_id: va
+  voice_phase: !lambda "return id(voice_assistant_phase);"
+
+  # Which wake words are armed, for GET/POST /api/sat1/wakewords. Also not an entity: micro_wake_word
+  # creates no switch and no select for its models, so before this the only place to turn "Hey Jarvis"
+  # off was Home Assistant's own wake word picker. The models' enabled flags are persisted by ESPHome
+  # itself, and voice_assistant is the only other thing that writes them, so both ends move one stored
+  # flag rather than keeping rival copies of it.
+  #
+  # That last point is true and not the whole story, which is worth knowing before changing anything here.
+  # Home Assistant does not think in flags: it keeps two slots, each pairing a wake word with a pipeline,
+  # and VoiceAssistant::on_set_configuration answers a slot write by disabling every model and re-enabling
+  # only the ones the slots name. So a wake word this endpoint turned on, but that no slot names, is one
+  # Home Assistant will turn off again the next time anybody touches a slot. The app closes that by keeping
+  # the slots equal to the armed set - see useAssist in frontend/src/lib/device.js and the `asst` notes in
+  # web_ui_ha.yaml - which is why the two endpoints are not as independent as their URLs suggest.
+  #
+  # The `stop` model is not offered here. It is declared internal in voice_assistant.yaml and timer.yaml
+  # arms it only while a timer is ringing, so a switch over it would be rewritten from under the reader.
+  micro_wake_word_id: mww
+
+  # The runtime wake word loader (common/voice_assistant.yaml). With it, GET/POST /api/sat1/wakewords
+  # speaks two slots - the Primary and Secondary pickers in the app - and the slot/cutoff endpoints
+  # exist; the loader owns the downloads and the enabled-iff-slotted invariant.
+  wake_loader_id: mww_loader
+
+  # Finished speaking detection per wake word slot, Primary first (common/voice_assistant.yaml). The
+  # wake word handler there asks this component to copy the firing slot's value onto Home Assistant's
+  # own select - the HA payload's `fsd` - through the on_ha_select queue, before the assistant starts.
+  fsd_selects: [fsd_primary, fsd_secondary]
+
+  # The crash flight recorder (common/core_board.yaml), behind the Diagnostics route's Crash
+  # Reports card: GET /api/sat1/crash (the record ring), /api/sat1/crash/log (the pre-crash log
+  # tail), /api/sat1/crash/dump.bin (the raw core dump image) and POST /api/sat1/crash/erase. All
+  # session-gated - the dump is raw RAM contents.
+  crash_report_id: crash_rpt
+
+  # The local speaker player, for GET/POST /api/sat1/media - web_server has no media_player handler,
+  # so the endpoints are the only way the app sees or moves it. Its Sendspin counterpart is named in
+  # common/sendspin.yaml beside the player it points at; the endpoints prefer that one while it is
+  # playing.
+  media_player_id: external_media_player
+
+  # The LED ring styles (common/led_ring.yaml), behind the LED Ring page: GET/POST /api/sat1/ring,
+  # /api/sat1/ring/reset and /api/sat1/ring/preview[/stop]. The style itself is also the
+  # ring_style select below, and the moment the ring shows is the ring_moment text sensor, so the
+  # page follows Home Assistant and the device over /events.
+  ring_id: ring_fx
+
+  # The TAS2780 amplifier card (GET /api/sat1/amp, the analog gain and line-out keys) is developer
+  # tooling: config/satellite1.dev.yaml wires it onto Settings > Developer. The speaker channel
+  # select below stays a customer control on the Audio tab.
+
+  # The sounds the routing feature mirrors to third-party speakers, served at
+  # GET /api/sat1/sounds/<name> straight from the audio_file bytes in flash (session-gate exempt;
+  # the fetcher is a Sonos or Cast with no session). The keys are the URL tails the calls in
+  # tts_routing.yaml render - change one and the other must move with it. All files are MP3 in
+  # media_player.yaml because a Sonos AudioClip accepts MP3 and WAV only. stop_clip is the Sonos
+  # stop preempt: a new clip interrupts a playing one, which is the only stop a clip has. The ring
+  # goes out as timer_finished_remote, the local ring's sound with a silent tail (media_player.yaml).
+  # hold_silence and wake_word_triggered_hold are the routed-speaker hold's clips, fetched here by a
+  # Sonos only - Satellite1 peers play the same files from their own flash.
+  sounds:
+    timer_finished_remote.mp3: timer_finished_remote_sound
+    wake_word_triggered.mp3: wake_word_triggered_sound
+    wake_word_triggered_hold.mp3: wake_word_triggered_hold_sound
+    hold_silence.mp3: hold_silence_sound
+    stop_clip.mp3: stop_clip_sound
+
+  # Whether a voice approval could be heard right now, read when a pairing window opens. Only the
+  # hardware mute slider counts: it is the one mute software cannot clear, so it alone forces a
+  # button-only window (and the login page says so, from the poll's hw flag). A slider whose
+  # position is not currently known counts as engaged. A software mute is no obstacle - the
+  # window-open handler below lifts it before announcing, on the reasoning that a person asking for
+  # voice sign-in has answered the question of whether the device may speak.
+  login_mic_available: !lambda return id(satellite1_id).microphone_mute().local_capture_allowed(millis());
+
+  # The software mute the tune-time held mute drives (POST /api/sat1/mutehold): while a Wake Word
+  # Tuner runs against ANOTHER Satellite1 in this device's area, that tuner's browser holds this
+  # device muted - the customer is saying the wake word over and over, and the neighbours must not
+  # answer - and the mute is put back the way the hold found it when the session ends, or when
+  # the hold's 60s TTL lapses because the browser vanished. A hand on this device outranks the
+  # hold: unmuting here (or from Home Assistant) mid-session cancels it for good.
+  mute_switch: master_mute_switch
+  # The switch's state also follows the hardware slider, so the hold works on the software choice
+  # alone - otherwise moving the slider mid-session would read as that manual unmute. The hold's
+  # mute is not saved, and putting it back is not refused while the slider is engaged.
+  mute_intent: !lambda return id(satellite1_id).microphone_mute().software_muted();
+  set_mute_intent: !lambda id(master_mute_switch).set_transient(muted);
+
+  # The pairing window opening: LED on, then the mode's announcement. The scripts live in
+  # common/web_ui_login.yaml. `mode` is button/code/seq; `secret` is the spoken code's digits, or
+  # the challenge sequence as symbol indices ("012" = Hey Jarvis, Okay Nabu, Stop). The spoken code
+  # exists only here and as audio in the room - the browser that asked never sees it, which is what
+  # makes saying it back proof of hearing the device. The seq challenge is also shown on the login
+  # page (owner decision, September 2026; the tradeoff is documented at SessionGate::open_window_),
+  # so its proof is producing audio in the room rather than hearing it.
+  on_login_window:
+    - lambda: id(login_window_active) = true;
+    # Park the wake word loader's drift reconciler for the window. The offline challenge enables
+    # the compiled hey_jarvis/okay_nabu models whatever the slots hold (login_announce_seq), and
+    # without this the reconciler would read those enables as drift within one loop pass - adopting
+    # a challenge model into a slot or disabling it mid-challenge on any device whose slots were
+    # customised. Held on every mode because a code window can downgrade to seq mid-flight (the
+    # announcement watchdog in web_ui_login.yaml); released in the close handler below, with the
+    # loader's own 90s ceiling as the crash backstop.
+    - lambda: id(mww_loader).hold_reconcile(true);
+    - script.execute: control_leds
+    # A software mute would swallow the announcement and the reply alike. Lift it for voice
+    # windows - and remember that we did, because the close handler below puts it back. The mute
+    # was somebody's deliberate choice, and the request that opens a window is unauthenticated by
+    # design, so the lift must never outlive the window it served: it is not saved, so even a
+    # reboot mid-window comes back muted. A hardware-muted device never reaches here with a voice
+    # mode, and the slider keeps the microphones muted by itself if it is engaged mid-window.
+    - if:
+        condition:
+          and:
+            - lambda: return mode != "button";
+            - lambda: return id(satellite1_id).microphone_mute().software_muted();
+        then:
+          - lambda: |-
+              id(login_lifted_mute) = true;
+              id(master_mute_switch).set_transient(false);
+    - if:
+        condition:
+          lambda: return mode == "code";
+        then:
+          # Stash the code for every re-prompt, then speak-and-listen in one action.
+          - lambda: 'id(login_code_value) = secret;'
+          - script.execute: login_code_converse
+    - if:
+        condition:
+          lambda: return mode == "seq";
+        then:
+          # No `seq` parameter anymore: the device plays one fixed prompt pointing at the screen,
+          # and the sequence reaches the person through the login page's chips (the gate serves it
+          # to the window's owner on start/poll).
+          - script.execute: login_announce_seq
+
+  # The window closing, whatever closed it. Stop whatever stage the announcement machinery was in,
+  # hand the wake models back (see login_models_restore for the ringing-timer edge), and say how it
+  # went: green sweep and the press chime for an approval, the warning pulses for a denial, and a
+  # quiet return to normal for a window that simply ran out.
+  on_login_window_end:
+    - lambda: id(login_window_active) = false;
+    - script.stop: login_code_converse
+    - script.stop: login_announce_seq
+    - script.stop: login_code_relisten
+    - script.execute: login_models_restore
+    # After the restore, so the reconciler never sees the challenge's temporary enables: by the
+    # time it runs again the models are back to their slot-consistent states and there is no drift
+    # to misread.
+    - lambda: id(mww_loader).hold_reconcile(false);
+    # The software mute goes back exactly as the open handler found it. Whatever ended the window
+    # - approval included - the mute predates the sign-in and outlives it; the signed-in user can
+    # unmute from the app, with a session to their name.
+    - if:
+        condition:
+          lambda: 'return id(login_lifted_mute);'
+        then:
+          - lambda: |-
+              id(login_lifted_mute) = false;
+              id(master_mute_switch).set_transient(true);
+    # Approval and cancel both silence the sign-in's own audio, immediately and everywhere (owner
+    # requests, September 23 2026: the prompt kept reciting the code after the button press, and
+    # the start_conversation turn then opened its listen phase - which reads as the press having
+    # summoned the assistant; cancel got the same treatment because a window its owner just closed
+    # must not keep talking or listening either). Same three moves as the stop wake word, in the
+    # same order: end the conversation turn first so nothing re-opens the mic, stop the local
+    # announcement channel (the queued sync-guard silence goes with it), then fan the stop out to
+    # the routed targets - tts_remote_stop's own guard makes it free when nothing was routed.
+    # Stopping the assistant matches the button's normal semantics, and yes: cancelling a
+    # button-mode window mid-conversation stops that conversation too - the owner's call. The
+    # spoken-code approval passes through here as a no-op; on_stt_end already stopped its pipeline.
+    - if:
+        condition:
+          lambda: return result == "approved" || result == "cancelled";
+        then:
+          - if:
+              condition:
+                voice_assistant.is_running:
+              then:
+                - voice_assistant.stop:
+          - if:
+              condition:
+                media_player.is_announcing:
+                  id: external_media_player
+              then:
+                - media_player.stop:
+                    announcement: true
+                    id: external_media_player
+          - script.execute: tts_remote_stop
+    - if:
+        condition:
+          lambda: return result == "approved";
+        then:
+          # The success chime, after the announcement channel has actually drained: a chime queued
+          # in the same breath as the stop above rides the very pipeline being torn down and can be
+          # swallowed with it. The wait is instant when nothing was playing (a button-mode window),
+          # and the timeout keeps a wedged pipeline from eating the confirmation outright - the
+          # chime is the one signal that says the press worked (owner request, September 23 2026).
+          - wait_until:
+              condition:
+                not:
+                  media_player.is_announcing:
+                    id: external_media_player
+              timeout: 2s
+          - delay: 150ms
+          - script.execute:
+              id: play_sound
+              priority: true
+              sound_file: "center_button_press_sound"
+          # The green flash, through the chain rather than a bare turn_on: the pipeline teardown's
+          # phase changes re-run control_leds during these 1.5 seconds, and only a branch of the
+          # chain's own survives the repaints - which is what makes the flash show for every
+          # approval path, button, spoken code and wake sequence alike.
+          - lambda: id(login_success_flash) = true;
+          - script.execute: control_leds
+          - delay: 1500ms
+          - lambda: id(login_success_flash) = false;
+          - script.execute: control_leds
+        else:
+          - if:
+              condition:
+                lambda: return result == "denied";
+              then:
+                # The warning global drives five red pulses through control_leds and clears itself
+                # there, exactly as tts_call_flash uses it.
+                - lambda: id(warning) = true;
+          - script.execute: control_leds
+
+  # An accepted password change from the app (POST /api/sat1/password: session + proof of the
+  # current password; the gate has already re-keyed itself and invalidated every other session).
+  # This side owns persistence: the NVS-backed global so the change survives a reboot, a forced
+  # preferences sync so a power cut minutes later cannot revert it with every session already
+  # dead, and the Web UI Password sensor so Home Assistant (and the peer roster that rides it)
+  # shows the new value.
+  on_password_change:
+    - lambda: |-
+        id(web_ui_password_value) = new_password;
+        global_preferences->sync();
+        id(web_ui_password_text).publish_state(new_password);
+    - logger.log: "Web UI password changed from the app; other sessions signed out"
+
+  # Which entity backs which control in the app.
+  #
+  # web_server identifies entities by their display name in both directions - /events publishes
+  # "<domain>/<name>" and the REST path is /<domain>/<name>/<action> - so without this table the
+  # frontend would have to contain about twenty-five display names, and renaming any entity in YAML
+  # would break a control with nothing to catch it. The device resolves each key from get_name() at
+  # runtime instead, and a deleted entity becomes a compile error here rather than a dead button on
+  # a customer's phone.
+  #
+  # One of these cannot be hardcoded at all: the update entity is declared `name: None`, which
+  # ESPHome renders as the device name, so its path carries the MAC suffix and differs on every
+  # device ever built.
+  #
+  # Keys are the app's vocabulary and are safe to rename alongside the frontend. The ids on the
+  # right are the contract with the rest of config/.
+  entities:
+    sensors:
+      temp: temperature_sensor
+      humidity: humidity_sensor
+      lux: ambient_light_sensor
+      # The one Diagnostics reading that is an entity rather than a field of GET /api/sat1/state.
+      # Heap, PSRAM, loop time, uptime and reset reason are all read straight from the IDF in the
+      # handler, which is cheaper and needs no entity - but the chip temperature means owning an
+      # esp_driver_tsens handle, and debug.yaml declares an internal_temperature platform of its own.
+      # Two owners of that driver is a conflict, so it is declared once below and promoted there.
+      esp_temp: esp_temperature_sensor
+
+    numbers:
+      temp_offset: temp_offset_ui
+      humidity_offset: humidity_offset_ui
+      lux_offset: lux_offset_ui
+      announcement_volume: announcement_volume
+      remote_announcement_volume: remote_announcement_volume
+      duck_volume: duck_area_volume
+
+    # The routing target list is not here. It used to be a text entity the tree wrote a
+    # comma-separated list into on every change - and that entity caps at 255 characters, which is
+    # roughly half of what one area's worth of players needs. The selection moved into this component
+    # and the app reads and writes it at /api/sat1/sel instead.
+    texts:
+      # Which agent each pipeline types to, where its name did not say, for the Home page's message
+      # field (common/web_ui_assist.yaml). The message itself goes to POST /api/sat1/ask.
+      pipeline_agents: web_ui_pipeline_agents
+
+    lights:
+      ring: led_ring
+
+    # Note what is *not* here: `firmware` and `beta_firmware`. The OTA update entity and its beta
+    # channel switch are declared in config/satellite1.yaml, which the ESPHome Device Builder path
+    # never includes - dashboard.yaml pulls satellite1.base.yaml and dashboard_build.yaml only. This
+    # file is a package two levels inside base.yaml, so referencing them here would resolve locally
+    # and fail every dashboard build on an unknown id. They are added from satellite1.yaml instead,
+    # where they exist, and the app treats them as optional.
+    switches:
+      mute_mics: master_mute_switch
+      wake_sound: wake_sound
+      # Whether "stop" can interrupt a spoken answer, on the Voice Input card next to the wake
+      # words it behaves like. The stop *model* stays off this map on purpose - see the
+      # micro_wake_word_id note above - this switch gates its arming instead.
+      stop_word: stop_word_interrupt
+      # The Remote routing and Area ducking cards on the Config route.
+      #
+      # Only the two derived switches and the wake chime are left. The app does not drive the derived
+      # pair through these paths - it writes the selection and they follow - but they stay in the map so
+      # the app can *show* the whole-area state, and so the Home Assistant face and the app face are
+      # visibly the same control rather than two that happen to agree.
+      #
+      # tts_mute_local and duck_tts_targets were here. Both entities are deleted; the first is now the
+      # app's "Announce on this device" box and the second is unconditional.
+      route_announcements: route_announcements_area
+      remote_wake_chime: remote_wake_chime
+      remote_timer_ring: remote_timer_ring
+      duck_area: duck_area_players
+      # The app's display units, both internal (hidden from Home Assistant - they are web-UI
+      # display choices, and every stored value stays °C / centimetres regardless).
+      temp_unit_f: temp_display_fahrenheit
+      distance_unit_ft: distance_display_feet
+
+    selects:
+      speaker_channel: tas_mode_select
+      # wake_sensitivity is gone from this map: the app's sensitivity is per wake word now, through
+      # the loader's slot endpoints, and the two Home Assistant selects read the same loader state.
+      # The mic-guard length, on the Announcement Routing card under the toggles it belongs with.
+      remote_sync_guard: remote_sync_guard
+      # Finished speaking detection for the Primary and Secondary wake word slots - the app's
+      # per-wake-word setting. Written like any other device select; `unset` leaves Home Assistant's
+      # value alone.
+      fsd_1: fsd_primary
+      fsd_2: fsd_secondary
+      ring_style: ring_style_select
+
+    buttons:
+      restart: restart_button
+      # internal: true already, and reachable over REST regardless - internal only gates /events,
+      # never the entity handlers. Auth is what protects it, which is why web_server has auth on.
+      factory_reset: factory_reset_button
+      safe_mode: safe_mode_button
+      xmos_reset: xmos_hardware_reset
+      xmos_flash: flash_satellite
+      # erase_xmos_flash is deliberately not mapped. It performs a full 8 MiB erase and reinstall
+      # across a reboot - a recovery tool, not something the app needs beside the Reflash row, which
+      # already rewrites the boot partition. Unmapped means the app cannot reach it at all rather
+      # than merely not showing it; the ESPHome button still exists for a bench recovery over the
+      # native API.
+
+    binary_sensors:
+      btn_up: btn_up
+      btn_down: btn_down
+      btn_mute: btn_left
+      btn_action: btn_action
+      # Whether the stop model is running right now, published by the stop_word_arm/disarm wrapper
+      # scripts (voice_assistant.yaml). The stop_word switch above is the preference; this is the
+      # runtime truth, and the Wake Words card's "Listening"/"Paused" label is their difference.
+      stop_active: stop_word_active
+
+    text_sensors:
+      network: network_status_sensor
+      usb_power: pd_state_text
+      xmos_firmware: xmos_firmware_version_text
+      # Despite the name, this holds the detected module - "LD2450" or "LD2410" - not a presence
+      # state. Presence itself comes from "Radar Target", which satellite1_radar registers at runtime
+      # from a C++ literal shared by both handlers, so it has no id to map and does not need one.
+      radar_module: radar_detected_text
+      remote_announcement_status: remote_announcement_status
+      ask_status: web_ui_ask_status
+      ring_moment: ring_moment_text
+
+    events:
+      action_button: action_button_press_event
+
+# Whether the device's HTTP server runs at all. On is today's behaviour, ~8KB of internal RAM
+# paid around the clock; off recovers it, and reaching the web UI then means flipping this switch
+# in Home Assistant first - as the old "Radar Tuner WebUI" switch worked. Restored ON by default
+# so nobody loses the web UI by taking a firmware update.
+switch:
+  - platform: template
+    id: web_ui_enabled
+    name: "Web UI"
+    icon: "mdi:web"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: |-
+          if (id(web_ui_listener_ready) && !id(web_ui_listener_on)) {
+            id(web_ui_listener_on) = true;
+            web_server_base::global_web_server_base->init();
+            ESP_LOGI("web_ui", "HTTP listener started");
+          }
+    turn_off_action:
+      - lambda: |-
+          if (id(web_ui_listener_ready) && id(web_ui_listener_on)) {
+            id(web_ui_listener_on) = false;
+            web_server_base::global_web_server_base->deinit();
+            ESP_LOGI("web_ui", "HTTP listener stopped");
+          }
+
+# The maintenance buttons the Diagnostics page is built around.
+#
+# These used to live in common/debug.yaml, which is commented out in both satellite1.base.yaml and
+# satellite1.dashboard.yaml - so on a stock device they did not exist, and the web UI's Audio chip
+# and Safe mode controls would have had nothing behind them. They cannot be declared in both files:
+# ids are global after package merging, so a customer who uncommented debug.yaml would get a
+# duplicate-id error, and giving them different ids there would produce two entities with the same
+# display name, which web_server resolves by name and could not tell apart.
+#
+# So they are declared once, here, always present and internal: true - the web UI reaches them over
+# REST, which internal does not gate. debug.yaml now promotes them into Home Assistant with
+# `!extend internal: false`, which is what that file is for and preserves exactly what a customer
+# who enables it sees today.
+button:
+  - platform: safe_mode
+    id: safe_mode_button
+    name: "Restart Sat1 (Safe Mode)"
+    entity_category: diagnostic
+    internal: true
+
+  - platform: template
+    id: xmos_hardware_reset
+    name: "XMOS Hardware Reset"
+    entity_category: diagnostic
+    internal: true
+    on_press:
+      then:
+        - satellite1.xmos_hardware_reset
+
+  - platform: template
+    id: flash_satellite
+    name: "XMOS Flash ${xmos_fw_version}"
+    entity_category: diagnostic
+    internal: true
+    on_press:
+      then:
+        - memory_flasher.request_embedded_flash_reboot:
+
+  # Erases all XMOS flash and reinstalls the embedded firmware after reboot.
+  - platform: template
+    id: erase_xmos_flash
+    name: "XMOS Full Erase and Reinstall"
+    entity_category: diagnostic
+    internal: true
+    on_press:
+      then:
+        - memory_flasher.request_full_erase_flash_reboot:
+
+sensor:
+  # Declared here rather than in debug.yaml for the same reason as the buttons above: that file is
+  # commented out on a stock device, so the Diagnostics page's temperature row had nothing behind it.
+  # 60s to match what debug.yaml used - it is a case temperature, not a control input, and polling it
+  # faster would only add loop work for a number that moves over minutes.
+  - platform: internal_temperature
+    id: esp_temperature_sensor
+    name: "Internal ESP Temperature"
+    entity_category: diagnostic
+    update_interval: 60s
+    internal: true
+
+text_sensor:
+  # Deliberately visible in Home Assistant rather than internal: it is the only way a customer
+  # finds the generated password. Anyone who can read it can already control this device through
+  # Home Assistant, so it gives away nothing they did not have.
+  - platform: template
+    id: web_ui_password_text
+    name: "Web UI Password"
+    icon: "mdi:key-variant"
+    entity_category: diagnostic
+    update_interval: never
