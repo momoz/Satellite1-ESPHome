@@ -646,6 +646,9 @@ bool OlsenWakeCapture::post_clip_to_(Clip &clip, const std::string &post_url) {
   cfg.url = post_url.c_str();
   cfg.method = HTTP_METHOD_POST;
   cfg.timeout_ms = 10000;
+  // The X-* clip headers plus session and auth run past the default 512-byte TX buffer
+  // ("Buffer length is small to fit all the headers, required 487 bytes, buffer size 480").
+  cfg.buffer_size_tx = 1024;
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (client == nullptr)
     return false;
