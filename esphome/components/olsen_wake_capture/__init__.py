@@ -1,6 +1,6 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import microphone, sensor, socket, switch, text, text_sensor
+from esphome.components import microphone, number, sensor, socket, switch, text, text_sensor
 from esphome.components import select as select_comp
 from esphome.const import CONF_ID
 from esphome.components.esp32 import include_builtin_idf_component
@@ -10,6 +10,7 @@ DEPENDENCIES = ["microphone", "network"]
 
 CONF_MICROPHONE = "microphone"
 CONF_ROOM = "room"
+CONF_ROOMS_BY_MAC = "rooms_by_mac"
 CONF_DEFAULT_WORD = "default_word"
 CONF_WEB_PORT = "web_port"
 CONF_CLIP_DURATION = "clip_duration"
@@ -20,6 +21,7 @@ CONF_TRAINING_SWITCH = "training_switch"
 CONF_SPEAKER_SELECT = "speaker_select"
 CONF_TRAINER_URL_TEXT = "trainer_url_text"
 CONF_TRAINER_TOKEN_TEXT = "trainer_token_text"
+CONF_AUTO_OFF_NUMBER = "auto_off_number"
 CONF_CLIP_COUNT_SENSOR = "clip_count_sensor"
 CONF_STATUS_SENSOR = "status_sensor"
 CONF_CLIPS_SENT_SENSOR = "clips_sent_sensor"
@@ -42,6 +44,8 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(OlsenWakeCapture),
             cv.Required(CONF_MICROPHONE): microphone.microphone_source_schema(),
             cv.Optional(CONF_ROOM, default="office"): cv.string,
+            # One image for every Sat1: last 6 hex digits of the MAC -> room tag. Falls back to `room`.
+            cv.Optional(CONF_ROOMS_BY_MAC, default={}): cv.Schema({cv.string: cv.string}),
             cv.Optional(CONF_DEFAULT_WORD, default="Hey Jarvis"): cv.string,
             cv.Optional(CONF_WEB_PORT, default=8088): cv.port,
             cv.Optional(CONF_CLIP_DURATION, default="3000ms"): cv.positive_time_period_milliseconds,
@@ -52,6 +56,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_SPEAKER_SELECT): cv.use_id(select_comp.Select),
             cv.Optional(CONF_TRAINER_URL_TEXT): cv.use_id(text.Text),
             cv.Optional(CONF_TRAINER_TOKEN_TEXT): cv.use_id(text.Text),
+            # Hours after which Training Mode turns itself off (0 = never).
+            cv.Optional(CONF_AUTO_OFF_NUMBER): cv.use_id(number.Number),
             cv.Optional(CONF_CLIP_COUNT_SENSOR): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_STATUS_SENSOR): cv.use_id(text_sensor.TextSensor),
             cv.Optional(CONF_CLIPS_SENT_SENSOR): cv.use_id(sensor.Sensor),
@@ -74,6 +80,8 @@ async def to_code(config):
     cg.add(var.set_microphone_source(mic_source))
 
     cg.add(var.set_room(config[CONF_ROOM]))
+    for mac, room in config[CONF_ROOMS_BY_MAC].items():
+        cg.add(var.add_room_for_mac(mac.lower(), room))
     cg.add(var.set_default_word(config[CONF_DEFAULT_WORD]))
     cg.add(var.set_web_port(config[CONF_WEB_PORT]))
     cg.add(var.set_clip_ms(config[CONF_CLIP_DURATION].total_milliseconds))
@@ -89,6 +97,8 @@ async def to_code(config):
         cg.add(var.set_url_text(await cg.get_variable(config[CONF_TRAINER_URL_TEXT])))
     if CONF_TRAINER_TOKEN_TEXT in config:
         cg.add(var.set_token_text(await cg.get_variable(config[CONF_TRAINER_TOKEN_TEXT])))
+    if CONF_AUTO_OFF_NUMBER in config:
+        cg.add(var.set_auto_off_number(await cg.get_variable(config[CONF_AUTO_OFF_NUMBER])))
     if CONF_CLIP_COUNT_SENSOR in config:
         cg.add(var.set_clip_count_sensor(await cg.get_variable(config[CONF_CLIP_COUNT_SENSOR])))
     if CONF_STATUS_SENSOR in config:

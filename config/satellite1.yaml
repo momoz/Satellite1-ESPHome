@@ -56,8 +56,10 @@ update:
   - platform: http_request
     name: None
     id: update_http_request
-    source: https://raw.githubusercontent.com/FutureProofHomes/Documentation/refs/heads/main/manifest.json
-    update_interval: never
+    # OLSEN: our own update feed (orphan branch olsen/update-feed on momoz), so a custom-flashed Sat1
+    # never offers FutureProofHomes firmware. Publish a build with scripts/olsen-publish-feed.sh.
+    source: https://raw.githubusercontent.com/momoz/Satellite1-ESPHome/refs/heads/olsen/update-feed/manifest.json
+    update_interval: 6h
 
 # The two entities the web app can only be told about from here. HTTP-request OTA and its beta
 # channel switch are local-build-only - the ESPHome Device Builder path includes satellite1.base.yaml
@@ -80,11 +82,12 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - logger.log: "OTA updates set to use Beta firmware"
-      - lambda: id(update_http_request).set_source_url("https://raw.githubusercontent.com/FutureProofHomes/Documentation/refs/heads/main/manifest-beta.json");
+      # OLSEN: our feed; the beta channel is our manifest-beta.json (same builds unless we split them)
+      - lambda: id(update_http_request).set_source_url("https://raw.githubusercontent.com/momoz/Satellite1-ESPHome/refs/heads/olsen/update-feed/manifest-beta.json");
       - component.update: update_http_request
     on_turn_off:
       - logger.log: "OTA updates set to use Production firmware"
-      - lambda: id(update_http_request).set_source_url("https://raw.githubusercontent.com/FutureProofHomes/Documentation/refs/heads/main/manifest.json");
+      - lambda: id(update_http_request).set_source_url("https://raw.githubusercontent.com/momoz/Satellite1-ESPHome/refs/heads/olsen/update-feed/manifest.json");
       - component.update: update_http_request
 
 external_components:

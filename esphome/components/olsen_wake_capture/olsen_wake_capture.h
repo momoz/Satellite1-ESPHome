@@ -11,6 +11,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "esphome/components/microphone/microphone_source.h"
+#include "esphome/components/number/number.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/select/select.h"
 #include "esphome/components/text/text.h"
@@ -78,6 +79,9 @@ class OlsenWakeCapture : public Component {
 
   void set_microphone_source(microphone::MicrophoneSource *source) { this->mic_source_ = source; }
   void set_room(const std::string &room) { this->room_ = room; }
+  void add_room_for_mac(const std::string &mac_suffix, const std::string &room) {
+    this->rooms_by_mac_.emplace_back(mac_suffix, room);
+  }
   void set_default_word(const std::string &word) { this->default_word_ = word; }
   void set_web_port(uint16_t port) { this->web_port_ = port; }
   void set_clip_ms(uint32_t ms) { this->clip_ms_ = ms; }
@@ -89,6 +93,7 @@ class OlsenWakeCapture : public Component {
   void set_speaker_select(select::Select *s) { this->speaker_select_ = s; }
   void set_url_text(text::Text *t) { this->url_text_ = t; }
   void set_token_text(text::Text *t) { this->token_text_ = t; }
+  void set_auto_off_number(number::Number *n) { this->auto_off_number_ = n; }
   void set_clip_count_sensor(sensor::Sensor *s) { this->clip_count_sensor_ = s; }
   void set_status_sensor(text_sensor::TextSensor *s) { this->status_sensor_ = s; }
 
@@ -150,6 +155,7 @@ class OlsenWakeCapture : public Component {
 
   microphone::MicrophoneSource *mic_source_{nullptr};
   std::string room_{"office"};
+  std::vector<std::pair<std::string, std::string>> rooms_by_mac_;
   std::string default_word_{"Hey Jarvis"};
   uint16_t web_port_{8088};
   uint32_t clip_ms_{3000};
@@ -194,6 +200,9 @@ class OlsenWakeCapture : public Component {
   // Assistant does not read "unknown" after every reboot and look as if it was lost); writing the
   // placeholder back is ignored.
   text::Text *token_text_{nullptr};
+  // Training Mode auto-off, in hours (0 = never); counted from turn-on or from the boot that restored it.
+  number::Number *auto_off_number_{nullptr};
+  uint32_t training_since_ms_{0};
   void publish_token_state_();
   sensor::Sensor *clip_count_sensor_{nullptr};
   sensor::Sensor *clips_sent_sensor_{nullptr};

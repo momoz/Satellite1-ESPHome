@@ -2,9 +2,11 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/wifi/wifi_component.h"
 
 #include <esp_http_client.h>
+#include <esp_system.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +100,19 @@ static std::string url_decode(const char *s) {
 
 // ---------------------------------------------------------------- lifecycle
 void OlsenWakeCapture::setup() {
+  if (!this->rooms_by_mac_.empty()) {
+    uint8_t mac[6];
+    get_mac_address_raw(mac);
+    char suffix_buf[7];
+    snprintf(suffix_buf, sizeof(suffix_buf), "%02x%02x%02x", mac[3], mac[4], mac[5]);
+    const std::string suffix(suffix_buf);
+    for (const auto &entry : this->rooms_by_mac_) {
+      if (entry.first == suffix) {
+        this->room_ = entry.second;
+        break;
+      }
+    }
+  }
   this->clip_mutex_ = xSemaphoreCreateMutex();
 
   RAMAllocator<uint8_t> alloc;  // prefers PSRAM
@@ -120,8 +135,10 @@ void OlsenWakeCapture::setup() {
     if (this->settings_.speaker > 2)
       this->settings_.speaker = 2;
   }
-  // INGEST-API.md section 5: Training Mode is OFF after reboot.
-  this->settings_.training = 0;
+  // Training Mode keeps its last state across reboots (moDev-2026.12.4-7; before that it was forced
+  // OFF, INGEST-API.md section 5). The optional auto-off number turns it off after N hours.
+  if (this->settings_.training)
+    this->training_since_ms_ = millis();
   if (this->settings_.url[0] == '\0' && !this->default_url_.empty())
     strlcpy(this->settings_.url, this->default_url_.c_str(), OLSEN_URL_LEN);
 
@@ -144,6 +161,17 @@ void OlsenWakeCapture::queue_web_cmd_(uint8_t cmd) {
 }
 
 void OlsenWakeCapture::loop() {
+  if (this->settings_.training && this->auto_off_number_ != nullptr && this->auto_off_number_->has_state()) {
+    const float hours = this->auto_off_number_->state;
+    if (hours >= 1.0f) {
+      const uint32_t limit_ms = static_cast<uint32_t>(hours) * 3600000UL;
+      if (millis() - this->training_since_ms_ >= limit_ms) {
+        ESP_LOGI(TAG, "Training Mode auto-off after %u h", static_cast<unsigned>(hours));
+        this->set_training(false);
+        this->publish_status_("training mode off (auto-off)");
+      }
+    }
+  }
   uint8_t cmds = 0;
   uint8_t speaker = 2;
   std::string url;
@@ -435,6 +463,8 @@ void OlsenWakeCapture::save_settings_() {
 }
 
 void OlsenWakeCapture::set_training(bool on) {
+  if (on && !this->settings_.training)
+    this->training_since_ms_ = millis();
   this->settings_.training = on ? 1 : 0;
   this->save_settings_();
   if (this->training_switch_ != nullptr && this->training_switch_->state != on)
@@ -632,6 +662,9 @@ bool OlsenWakeCapture::post_clip_to_(Clip &clip, const std::string &post_url) {
   cfg.url = post_url.c_str();
   cfg.method = HTTP_METHOD_POST;
   cfg.timeout_ms = 10000;
+  // The X-* clip headers plus session and auth run past the default 512-byte TX buffer
+  // ("Buffer length is small to fit all the headers, required 487 bytes, buffer size 480").
+  cfg.buffer_size_tx = 1024;
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (client == nullptr)
     return false;
@@ -1063,6 +1096,27 @@ esp_err_t OlsenWakeCapture::handle_root_(httpd_req_t *req) {
   return httpd_resp_send(req, TRAINING_PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
+static const char *reset_reason_str_() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_EXT: return "external_pin";
+    case ESP_RST_SW: return "software_restart";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "interrupt_watchdog";
+    case ESP_RST_TASK_WDT: return "task_watchdog";
+    case ESP_RST_WDT: return "other_watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_JTAG: return "jtag";
+    case ESP_RST_EFUSE: return "efuse";
+    case ESP_RST_PWR_GLITCH: return "power_glitch";
+    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
+    default: return "unknown";
+  }
+}
+
 esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
   auto *self = self_of(req);
   int stored = 0;
@@ -1092,7 +1146,9 @@ esp_err_t OlsenWakeCapture::handle_status_(httpd_req_t *req) {
   j += "\"last_upload\":\"" + json_escape(last_upload.c_str()) + "\",";
   j += "\"session_active\":" + std::string(session_active ? "true" : "false") + ",";
   j += "\"session_mode\":\"" + json_escape(session_mode.c_str()) + "\",";
-  j += "\"token_set\":" + std::string(self->settings_.token[0] != '\0' ? "true" : "false");
+  j += "\"token_set\":" + std::string(self->settings_.token[0] != '\0' ? "true" : "false") + ",";
+  j += "\"uptime_s\":" + std::to_string(static_cast<unsigned long long>(millis_64() / 1000ULL)) + ",";
+  j += "\"reset_reason\":\"" + std::string(reset_reason_str_()) + "\"";
   j += "}";
   return send_json(req, j);
 }

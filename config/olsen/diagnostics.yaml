@@ -1,0 +1,36 @@
+# Olsen diagnostics overlay: Uptime and Reset Reason in Home Assistant, so a surprise reboot can be
+# explained from HA without signing in to the web UI. Both are diagnostic entities.
+sensor:
+  - platform: uptime
+    id: olsen_uptime
+    name: "Uptime"
+    entity_category: diagnostic
+    update_interval: 60s
+
+text_sensor:
+  - platform: template
+    id: olsen_reset_reason
+    name: "Reset Reason"
+    icon: mdi:restart-alert
+    entity_category: diagnostic
+    # Only changes at boot; ESPHome sends a text sensor to HA only when its value changes.
+    update_interval: 30s
+    lambda: |-
+      switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return {"Power on"};
+        case ESP_RST_EXT: return {"External pin"};
+        case ESP_RST_SW: return {"Software restart"};
+        case ESP_RST_PANIC: return {"Crash (panic)"};
+        case ESP_RST_INT_WDT: return {"Interrupt watchdog"};
+        case ESP_RST_TASK_WDT: return {"Task watchdog"};
+        case ESP_RST_WDT: return {"Other watchdog"};
+        case ESP_RST_DEEPSLEEP: return {"Deep sleep wake"};
+        case ESP_RST_BROWNOUT: return {"Brownout"};
+        case ESP_RST_SDIO: return {"SDIO"};
+        case ESP_RST_USB: return {"USB"};
+        case ESP_RST_JTAG: return {"JTAG"};
+        case ESP_RST_EFUSE: return {"eFuse error"};
+        case ESP_RST_PWR_GLITCH: return {"Power glitch"};
+        case ESP_RST_CPU_LOCKUP: return {"CPU lockup"};
+        default: return {"Unknown"};
+      }

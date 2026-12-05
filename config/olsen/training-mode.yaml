@@ -9,6 +9,8 @@ external_components:
       path: ../../esphome/components
     components:
       - olsen_wake_capture
+      # Vendored with one OLSEN line (httpd control port), see esphome/components/sendspin/OLSEN_VENDOR.md
+      - sendspin
 
 time:
   - platform: homeassistant
@@ -21,6 +23,13 @@ olsen_wake_capture:
     channels: 1
     gain_factor: 6
   room: ${olsen_room}
+  # Per-device room tag (MAC suffix = the node name suffix, e.g. satellite1-c4e534). Unknown devices use olsen_room.
+  rooms_by_mac:
+    "666584": office
+    "c4e534": game_room
+    "c5aa44": living_room
+    "926cb4": kitchen
+    "8f00fc": master_bedroom
   default_word: "Hey Jarvis"
   web_port: 8088
   clip_duration: 3000ms
@@ -31,6 +40,7 @@ olsen_wake_capture:
   speaker_select: olsen_training_speaker
   trainer_url_text: olsen_trainer_url
   trainer_token_text: olsen_trainer_token
+  auto_off_number: olsen_training_auto_off
   clip_count_sensor: olsen_clip_count
   status_sensor: olsen_training_status
   clips_sent_sensor: olsen_clips_sent
@@ -56,6 +66,23 @@ switch:
       - lambda: id(wake_capture).set_training(true);
     turn_off_action:
       - lambda: id(wake_capture).set_training(false);
+
+number:
+  # Training Mode keeps its state across reboots. This turns it off after N hours (0 = never, the
+  # default). Counted from when it was turned on, or from the boot that restored it.
+  - platform: template
+    id: olsen_training_auto_off
+    name: "Training Auto-Off"
+    icon: mdi:timer-off-outline
+    entity_category: config
+    unit_of_measurement: h
+    mode: box
+    min_value: 0
+    max_value: 168
+    step: 1
+    initial_value: 0
+    restore_value: true
+    optimistic: true
 
 select:
   - platform: template
