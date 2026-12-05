@@ -160,8 +160,14 @@ micro_wake_word:
                                 else:
                                   - if:
                                       condition:
-                                        media_player.is_announcing:
-                                          id: external_media_player
+                                        or:
+                                          - media_player.is_announcing:
+                                              id: external_media_player
+                                          # OLSEN (Voice PE #664 port): the stop word never starts a conversation
+                                          - lambda: |-
+                                              std::string w = wake_word;
+                                              for (auto &c : w) c = tolower(c);
+                                              return w == "stop";
 
                                       then:
                                         # Ahead of the local stop on purpose: the broadcast's guard reads the
@@ -375,6 +381,8 @@ voice_assistant:
     - script.execute: control_leds
   on_stt_vad_end:
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
+    # OLSEN (Voice PE #664 port): the command is spoken, so "stop" can cancel the thinking step.
+    - script.execute: thinking_stop_word_arm
     - script.execute: control_leds
   # What the device heard, for the Voice card in the web UI. Held in a ring of eight on the device
   # and never written to flash, so this is a "what did it mishear" readout rather than a history.
@@ -602,9 +610,38 @@ script:
                 then:
                   - script.execute: stop_word_disarm
 
+  # OLSEN (Voice PE #664 port): arms "stop" while the assistant is thinking (after the command was
+  # spoken, before the reply). Never while the command is being spoken, so "stop the music" still
+  # reaches the assistant. Once the reply starts, activate_stop_word_once takes over; if the run
+  # ends without a reply, the model is disarmed again unless a timer rings or an announcement plays.
+  - id: thinking_stop_word_arm
+    mode: restart
+    then:
+      - if:
+          condition:
+            and:
+              - switch.is_off: timer_ringing
+              - switch.is_on: stop_word_interrupt
+          then:
+            - script.execute: stop_word_arm
+            - wait_until:
+                condition:
+                  lambda: 'return id(voice_assistant_phase) != ${voice_assist_thinking_phase_id};'
+                timeout: 60s
+            - if:
+                condition:
+                  and:
+                    - lambda: 'return id(voice_assistant_phase) != ${voice_assist_replying_phase_id};'
+                    - switch.is_off: timer_ringing
+                    - not:
+                        media_player.is_announcing:
+                          id: external_media_player
+                then:
+                  - script.execute: stop_word_disarm
+
   - id: activate_stop_word_once
     then:
-      - delay: 1s
+      # OLSEN (Voice PE #664 port): armed as soon as the reply starts, not one second in.
       # Enable stop wake word. The toggle gates only this response-interrupt arming; a ringing
       # timer arms the model from timer.yaml regardless, because silencing a timer by voice is
       # behaviour people already have and should not lose to a switch about answers.
