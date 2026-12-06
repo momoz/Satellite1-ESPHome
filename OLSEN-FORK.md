@@ -109,6 +109,13 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.6-4 (2026-12-06, built from 14c304f, flashed on all five Sat1s, feed published)
+
+Swaps in Tater's Hey Jarvis v2 model. Branch `olsen/hey-jarvis-v2`, merged into `olsen/integration`. Two files: `config/olsen/wake-words/hey_jarvis_olsen.tflite` and a comment in `config/olsen/satellite1-training.yaml`. Same manifest, cutoff 0.95 and window 5, so the 0.95 / 0.92 / 0.83 cutoffs and the Custom level are unchanged. Everything from 12.6-3 is kept.
+- **Model:** Tater run `20261206T161234_942561_0000-full` (v2, Excellent): recall 95.7%, 0.10 false accepts/h, threshold 0.95, window 5. tflite sha256 `768260d777dcb1097e3fcbf088f61ed3a49bf594cb29cc0abc65c13c07ce0116`. v1 (run 20261205T153923, in 12.6-1 to 12.6-3) was recall 97.1%, 0.31 false accepts/h, sha256 `3db504253297c1046791a5a8435377e882a6d0a53d92065200116cff70fe1c3a`. Files: `satellite1-fork-research/models/hey_jarvis_olsen-v2-2026-12-06/`.
+- OTA sha256 `0dec14d73e5862776c24ee1cef77db4354ecf23488c0a2e28533b7a6ec1ece25` (`sat1-olsen-training-moDev-2026.12.6-4-14c304f.ota.bin`, feed md5 `00c6e844bd19fe4489c079c29d668f78`). Rollback: 12.6-3 (`b2dac3c2...`) or 12.6-2 (`0e6adcd3...`) from `~/sat1-flash`.
+- Flashed 2026-12-06 from the Mac: office 1:46 PM ET, kitchen 1:49, living room 1:50, game room 1:52, master bedroom 1:53. Each came back on 12.6-4, still Hey Jarvis and Slightly. Feed published at 12.6-4 afterwards.
+
 ## moDev-2026.12.6-3 (2026-12-06, built from f7e6d5b, office Sat1 only at 10:55 AM ET, feed not published)
 
 Adds a programmable stricter sensitivity tier so each room can be tuned without a rebuild. Branch `olsen/custom-sensitivity`, merged into `olsen/integration`. One file: `config/common/voice_assistant.yaml`. Everything else is unchanged: Olsen Hey Jarvis model and the 0.95 / 0.92 / 0.83 cutoffs, ignore-wake-while-speaking (12.6-2), radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
