@@ -1,4 +1,9 @@
 substitutions:
+  # OLSEN: the hey_jarvis model source and its sensitivity cutoffs (uint8, Slightly/Moderately/Very).
+  # Defaults are FPH's stock hey_jarvis v2; config/olsen/satellite1-training.yaml points them at the
+  # Olsen-trained Tater model.
+  hey_jarvis_model: https://fph-firmware-assets.s3.us-east-1.amazonaws.com/wake-word/hey_jarvis.json
+  hey_jarvis_cutoffs: "247, 235, 212"
   # Phases of the Voice Assistant
   # The voice assistant is ready to be triggered by a wake word
   voice_assist_idle_phase_id: '1'
@@ -79,7 +84,7 @@ microphone:
 micro_wake_word:
   id: mww
   models:
-    - model: https://fph-firmware-assets.s3.us-east-1.amazonaws.com/wake-word/hey_jarvis.json
+    - model: ${hey_jarvis_model}
       id: hey_jarvis
     - model: https://fph-firmware-assets.s3.us-east-1.amazonaws.com/wake-word/okay_nabu.json
       id: okay_nabu
@@ -527,7 +532,7 @@ script:
           // Any other model, custom ones and the stop model included, keeps its own cutoff.
           // Indexed by the sensitivity select option.
           static const uint8_t OKAY_NABU[] = {217, 176, 143};   // 0.85 -> 0.000, 0.69 -> 0.376, 0.56 -> 0.751 FAPH
-          static const uint8_t HEY_JARVIS[] = {247, 235, 212};  // 0.97 -> 0.563, 0.92 -> 0.939, 0.83 -> 1.502 FAPH
+          static const uint8_t HEY_JARVIS[] = {${hey_jarvis_cutoffs}};  // stock v2: 0.97 -> 0.563, 0.92 -> 0.939, 0.83 -> 1.502 FAPH (OLSEN: substitution)
           static const uint8_t VERIFIED[] = {128, 102, 77};     // 0.50, 0.40, 0.30 while Home Assistant verifies
           const int level = std::min(std::max(id(wake_word_sensitivity_level), 0), 2);
           const bool verified = id(va).is_wake_word_audio_active() && !id(timer_ringing).state;
