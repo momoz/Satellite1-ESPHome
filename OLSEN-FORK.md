@@ -97,7 +97,7 @@ Each Sat1's firmware `update` entity reads our own manifest, so HA no longer off
   - Known trade-off: Slightly sensitive is now cutoff 0.95 where stock hey_jarvis used 0.97, so it triggers a little more easily, on a different model with its own false-accept profile (0.31/h in Tater's test). Moderately and Very keep stock's 0.92 and 0.83, but with the new model's scores. Watch for TV false wakes, especially in the living room and master bedroom.
   - Flashed on all five Sat1s 2026-12-06 from the Mac (`esphome upload ~/sat1-flash/sat1-upload.yaml --file <ota.bin> --device <ip>`). Rollback image: `sat1-olsen-training-moDev-2026.12.5-1.ota.bin` in `~/sat1-flash` (or 12.4-8 from the feed).
 
-## moDev-2026.12.6-2 (2026-12-06, built from 6fde4cb, not flashed when written)
+## moDev-2026.12.6-2 (2026-12-06, built from 6fde4cb, flashed on all five Sat1s 9:41–9:47 AM ET)
 
 Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies ended after about 2 s; most likely the Hey Jarvis model hearing the speaker's own voice, whose persona is also called Jarvis). Branch `olsen/wake-mute-while-speaking`, one file: `config/common/voice_assistant.yaml`.
 - **Wake words are ignored while the device speaks.** Inside `micro_wake_word: on_wake_word_detected` the whole existing handler now sits behind one gate. Nothing is disabled or re-enabled: the models keep running and a detection is simply dropped, so there is no state that can get stuck (the verdict is recomputed from live state on every detection).
