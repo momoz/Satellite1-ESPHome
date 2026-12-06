@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.6-1",
+  "version": "moDev-2026.12.6-2",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.6-1.ota.bin",
-        "md5": "f942e616f8387ec0028e4b8ccc1bbd1a",
-        "sha256": "8e14d21fd2d30baeb836bcf301aa25202e57ae8a6fff69bd4baf2ca201012d4a",
-        "summary": "Olsen-trained Hey Jarvis wake word model (replaces stock hey_jarvis; Okay Nabu kept), plus state-driven stop word from 12.5-1.",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.6-2.ota.bin",
+        "md5": "49a6f3adcd804d1dec10d530a667b85d",
+        "sha256": "0e6adcd37dd9410d39deb77d9077eb9ad4340b6ddee58a9af307d4bfab3d9bfa",
+        "summary": "Ignore Hey Jarvis and Okay Nabu while the speaker is talking (and 1.5 s after), so it cannot cut off its own reply. Stop still interrupts. Olsen Hey Jarvis model kept.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
