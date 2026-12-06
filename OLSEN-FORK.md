@@ -108,6 +108,16 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - **Behavior change to know:** saying "Hey Jarvis" to interrupt a reply no longer works (it used to stop the answer); say "stop". Music (PLAYING) does not count as speaking. A wake word within 1.5 s of a reply ending is ignored. Ignored detections are logged at INFO as `wake_mute: Ignored wake word ... while speaking`.
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
+
+## moDev-2026.12.6-3 (2026-12-06, built from f7e6d5b, not published yet)
+
+Adds a programmable stricter sensitivity tier so each room can be tuned without a rebuild. Branch `olsen/custom-sensitivity`, merged into `olsen/integration`. One file: `config/common/voice_assistant.yaml`. Everything else is unchanged: Olsen Hey Jarvis model and the 0.95 / 0.92 / 0.83 cutoffs, ignore-wake-while-speaking (12.6-2), radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
+- **New select option:** "Custom" is appended to the existing Wake word sensitivity select (after Very). Slightly / Moderately / Very stay 0.95 / 0.92 / 0.83. `initial_option` is still Slightly sensitive and `restore_value` is true, so a flash does not change the current selection (devices on Slightly stay on Slightly).
+- **New number entity:** "Wake Word Custom Cutoff", slider 0.90–0.99 in steps of 0.01, default 0.97, `restore_value` true. 0.97 is Tater's next-stricter operating point on the Olsen model (0.187 false accepts/h, 5.12% missed). Changing the number takes effect at once when Custom is selected (no reboot). The number stays visible when another tier is selected; it only applies on Custom.
+- **What Custom does:** the same live cutoff is applied to Hey Jarvis and Okay Nabu. While Home Assistant is verifying a detection, Custom uses Slightly's verified cutoff (0.50), not Very's 0.30, because there is no measured verified table for a user-chosen value.
+- OTA sha256 `b2dac3c221ccab0fdf1f71db899e654f06fe8b4979886929803d45501a299bc0` (`sat1-olsen-training-moDev-2026.12.6-3-f7e6d5b.ota.bin`). Rollback: 12.6-2, sha256 `0e6adcd37dd9410d39deb77d9077eb9ad4340b6ddee58a9af307d4bfab3d9bfa`.
+- Built with ESPHome 2026.12.0b1 (flash 51.9%, RAM 42.4%). The update feed is not published until after a full flash.
+
 ## Safety
 
 - Since moDev-2026.12.4-7 the firmware's `update` entity reads the Olsen feed (see Update feed), not FPH's manifest. Older custom builds still read `FutureProofHomes/Documentation` manifest.json / manifest-beta.json; installing an update offered there replaces the custom build with FPH firmware, so press Skip, never Install, on a Sat1 running an older custom build.
