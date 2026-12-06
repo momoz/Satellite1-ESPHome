@@ -109,7 +109,7 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
-## moDev-2026.12.6-3 (2026-12-06, built from f7e6d5b, not published yet)
+## moDev-2026.12.6-3 (2026-12-06, built from f7e6d5b, office Sat1 only at 10:55 AM ET, feed not published)
 
 Adds a programmable stricter sensitivity tier so each room can be tuned without a rebuild. Branch `olsen/custom-sensitivity`, merged into `olsen/integration`. One file: `config/common/voice_assistant.yaml`. Everything else is unchanged: Olsen Hey Jarvis model and the 0.95 / 0.92 / 0.83 cutoffs, ignore-wake-while-speaking (12.6-2), radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 - **New select option:** "Custom" is appended to the existing Wake word sensitivity select (after Very). Slightly / Moderately / Very stay 0.95 / 0.92 / 0.83. `initial_option` is still Slightly sensitive and `restore_value` is true, so a flash does not change the current selection (devices on Slightly stay on Slightly).
@@ -117,6 +117,7 @@ Adds a programmable stricter sensitivity tier so each room can be tuned without 
 - **What Custom does:** the same live cutoff is applied to Hey Jarvis and Okay Nabu. While Home Assistant is verifying a detection, Custom uses Slightly's verified cutoff (0.50), not Very's 0.30, because there is no measured verified table for a user-chosen value.
 - OTA sha256 `b2dac3c221ccab0fdf1f71db899e654f06fe8b4979886929803d45501a299bc0` (`sat1-olsen-training-moDev-2026.12.6-3-f7e6d5b.ota.bin`). Rollback: 12.6-2, sha256 `0e6adcd37dd9410d39deb77d9077eb9ad4340b6ddee58a9af307d4bfab3d9bfa`.
 - Built with ESPHome 2026.12.0b1 (flash 51.9%, RAM 42.4%). The update feed is not published until after a full flash.
+- Flashed on the office Sat1 only (192.168.20.135) at 10:55 AM ET 2026-12-06. It came back on moDev-2026.12.6-3, still Slightly sensitive, still Hey Jarvis. The new Custom option and Wake Word Custom Cutoff (0.97) appeared in HA (`number.office_office_smart_speaker_wake_word_custom_cutoff`). The office was not switched to Custom. The other four Sat1s remain on 12.6-2.
 
 ## Safety
 
