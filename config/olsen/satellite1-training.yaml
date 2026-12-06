@@ -7,6 +7,12 @@ substitutions:
   olsen_room: office
   olsen_trainer_url: "http://192.168.1.20:8790"
   # Used automatically if the companion at the Trainer URL does not answer.
+  # Olsen-trained "Hey Jarvis" (Tater Apple Silicon trainer, run 20261205T153923_711372_0000-full,
+  # recall 97.1%, 0.31 false accepts/h at cutoff 0.95, window 5). Replaces the stock hey_jarvis model
+  # under the same id, so HA's wake word select, the web UI login and the sensitivity select keep working.
+  hey_jarvis_model: wake-words/hey_jarvis_olsen.json
+  # 0.95 (Tater's calibrated cutoff), 0.92, 0.83
+  hey_jarvis_cutoffs: "242, 235, 212"
   olsen_trainer_fallback_url: "http://192.168.1.20:8789/api/upload_captured_audio_raw"
 
 packages:
