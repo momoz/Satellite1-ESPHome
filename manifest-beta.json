@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.4-8",
+  "version": "moDev-2026.12.6-1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.4-8.ota.bin",
-        "md5": "e31d1241a4bd8d53db171badadc2bd24",
-        "sha256": "59167a335286cb908cb767a0ada99f75ccc8ffb98967ec380182ad0b78bb348f",
-        "summary": "Follow-up Listening select (On / Off / Smart). Smart skips a follow-up when a TV or speaker in the room is playing and closes the window after 3 seconds of silence.",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.6-1.ota.bin",
+        "md5": "f942e616f8387ec0028e4b8ccc1bbd1a",
+        "sha256": "8e14d21fd2d30baeb836bcf301aa25202e57ae8a6fff69bd4baf2ca201012d4a",
+        "summary": "Olsen-trained Hey Jarvis wake word model (replaces stock hey_jarvis; Okay Nabu kept), plus state-driven stop word from 12.5-1.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
