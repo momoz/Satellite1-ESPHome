@@ -97,6 +97,17 @@ Each Sat1's firmware `update` entity reads our own manifest, so HA no longer off
   - Known trade-off: Slightly sensitive is now cutoff 0.95 where stock hey_jarvis used 0.97, so it triggers a little more easily, on a different model with its own false-accept profile (0.31/h in Tater's test). Moderately and Very keep stock's 0.92 and 0.83, but with the new model's scores. Watch for TV false wakes, especially in the living room and master bedroom.
   - Flashed on all five Sat1s 2026-12-06 from the Mac (`esphome upload ~/sat1-flash/sat1-upload.yaml --file <ota.bin> --device <ip>`). Rollback image: `sat1-olsen-training-moDev-2026.12.5-1.ota.bin` in `~/sat1-flash` (or 12.4-8 from the feed).
 
+## moDev-2026.12.6-2 (2026-12-06, built from 6fde4cb, not flashed when written)
+
+Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies ended after about 2 s; most likely the Hey Jarvis model hearing the speaker's own voice, whose persona is also called Jarvis). Branch `olsen/wake-mute-while-speaking`, one file: `config/common/voice_assistant.yaml`.
+- **Wake words are ignored while the device speaks.** Inside `micro_wake_word: on_wake_word_detected` the whole existing handler now sits behind one gate. Nothing is disabled or re-enabled: the models keep running and a detection is simply dropped, so there is no state that can get stuck (the verdict is recomputed from live state on every detection).
+- **Speaking** = `tts_playing` (from the first instant of a reply until its audio has drained, set in `on_intent_progress`/`on_tts_start`, cleared after `on_end`) OR the media player is ANNOUNCING (tts.speak, routed announcements, any announcement) OR the reply phase before its audio was heard. Substitution `wake_mute_speaking_expr`, used by the gate and by a 100 ms bookkeeping interval (`wake_mute_last_ms`, `wake_mute_since_ms`).
+- **Tail:** 1.5 s after playback ends (`wake_mute_tail_ms`).
+- **Always passes:** the `stop` model (so "stop" still interrupts) and any detection while a timer is ringing (a wake word still silences the alarm).
+- **Failsafe:** if the playback state never clears, suppression stops after 120 s of unbroken "speaking" (`wake_mute_cap_ms`).
+- **Behavior change to know:** saying "Hey Jarvis" to interrupt a reply no longer works (it used to stop the answer); say "stop". Music (PLAYING) does not count as speaking. A wake word within 1.5 s of a reply ending is ignored. Ignored detections are logged at INFO as `wake_mute: Ignored wake word ... while speaking`.
+- Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
+
 ## Safety
 
 - Since moDev-2026.12.4-7 the firmware's `update` entity reads the Olsen feed (see Update feed), not FPH's manifest. Older custom builds still read `FutureProofHomes/Documentation` manifest.json / manifest-beta.json; installing an update offered there replaces the custom build with FPH firmware, so press Skip, never Install, on a Sat1 running an older custom build.
