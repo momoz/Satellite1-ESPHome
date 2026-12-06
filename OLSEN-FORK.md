@@ -87,6 +87,16 @@ Each Sat1's firmware `update` entity reads our own manifest, so HA no longer off
   It writes both manifests (same build in each), keeps the newest 3 bins, commits and pushes `olsen/update-feed`. Check: `curl -s <manifest URL>` shows the new version, and the bin's md5 matches.
 - Publishing a build makes every Sat1 offer it as an update in HA (Install would OTA it from HA). To roll out by hand instead, flash first and publish after, so HA just shows "up to date".
 
+## moDev-2026.12.5-1 and moDev-2026.12.6-1 (2026-12-05 / 2026-12-06)
+
+- **12.5-1** (88bf401, merged into `olsen/integration` with the 12.6 work): state-driven stop word, a full port of Voice PE #664 `update_stop_word`. It was flashed on all five Sat1s on 2026-12-05. The master bedroom Sat1 (192.168.20.23) looked stuck (probably safe mode) after that flash, but it **recovered on its own on 12.5-1**: by 2026-12-06 morning Home Assistant showed it healthy (0 of 60 entities unavailable, uptime about 20 h). No rescue flash was needed.
+- **12.6-1** (6f2785f, ESPHome 2026.12.0b1, flash 51.9%, RAM 42.4%): the stock `hey_jarvis` model is replaced by the Olsen-trained "Hey Jarvis" from Tater (Apple Silicon trainer), under the **same model id**, so HA's wake word select, the web UI login flow and the sensitivity select keep working. `okay_nabu` stays as the fallback. Nothing else changed.
+  - Model: run `20261205T153923_711372_0000-full`, recall 97.1%, 0.31 false accepts/h on 9.67 h ambient, cutoff 0.95, window 5 (Tater's target was 0.25/h; no setting met it). 193 takes from one speaker. Files: `config/olsen/wake-words/hey_jarvis_olsen.tflite` (sha256 3db50425...1c3a) and `hey_jarvis_olsen.json`. Originals and run metadata: `satellite1-fork-research/models/hey_jarvis_olsen-2026-12-06/` on the box.
+  - How it is wired: `config/common/voice_assistant.yaml` has two substitutions, `hey_jarvis_model` (default FPH's stock URL) and `hey_jarvis_cutoffs` (default `247, 235, 212`). `config/olsen/satellite1-training.yaml` sets them to the local manifest `wake-words/hey_jarvis_olsen.json` and `242, 235, 212` (0.95 / 0.92 / 0.83 for Slightly / Moderately / Very). The model is compiled into the firmware (the build resolves the local manifest), so devices need no model download.
+  - To swap the model: replace the two files under `config/olsen/wake-words/` (keep the model file name the manifest names), adjust the first cutoff to the new calibrated `probability_cutoff * 255`, rebuild.
+  - Known trade-off: Tater's cutoff is stricter than stock for "Slightly sensitive" (0.95 vs 0.97 stock is actually looser). Watch for TV false wakes, especially in the living room and master bedroom.
+  - Flashed on all five Sat1s 2026-12-06 from the Mac (`esphome upload ~/sat1-flash/sat1-upload.yaml --file <ota.bin> --device <ip>`). Rollback image: `sat1-olsen-training-moDev-2026.12.5-1.ota.bin` in `~/sat1-flash` (or 12.4-8 from the feed).
+
 ## Safety
 
 - Since moDev-2026.12.4-7 the firmware's `update` entity reads the Olsen feed (see Update feed), not FPH's manifest. Older custom builds still read `FutureProofHomes/Documentation` manifest.json / manifest-beta.json; installing an update offered there replaces the custom build with FPH firmware, so press Skip, never Install, on a Sat1 running an older custom build.
