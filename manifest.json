@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.6-4",
+  "version": "moDev-2026.12.7-1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.6-4.ota.bin",
-        "md5": "00c6e844bd19fe4489c079c29d668f78",
-        "sha256": "0dec14d73e5862776c24ee1cef77db4354ecf23488c0a2e28533b7a6ec1ece25",
-        "summary": "Hey Jarvis v2 model (Tater run 20261206T161234: recall 95.7%, 0.10 false accepts/h, cutoff 0.95, window 5) plus the Custom sensitivity level and wake words ignored while speaking",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.7-1.ota.bin",
+        "md5": "fa83f372f9798e2756159d41d4fe81c0",
+        "sha256": "592bf629b307f1128846568b2e30a398f286e963bc418818e2a346019ffe26b0",
+        "summary": "Olsen cutoffs while HA verifies; Custom keeps its cutoff; clip scores and HA verdict; uploads wait for the reply",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
