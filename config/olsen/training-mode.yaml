@@ -51,9 +51,30 @@ micro_wake_word:
   on_wake_word_detected:
     - lambda: id(wake_capture).on_wake_word_detected(wake_word);
 
+esphome:
+  on_boot:
+    priority: 600
+    then:
+      # Scores of each detection (max / average window probability and the cutoff in force), sent with the clip.
+      - lambda: |-
+          id(mww).add_on_wake_word_detected_callback([](const micro_wake_word::DetectionEvent &e) {
+            id(wake_capture).note_detection(e.max_probability, e.average_probability, e.probability_cutoff);
+          });
+
 voice_assistant:
   on_wake_word_rejected:
     - lambda: id(wake_capture).on_wake_word_rejected();
+  # Home Assistant accepted a wake it verified (wake word audio only).
+  on_wake_word_detected:
+    - lambda: |-
+        if (id(va).is_wake_word_audio_active())
+          id(wake_capture).on_wake_word_verified();
+
+interval:
+  # Clip uploads wait while a voice turn runs or a reply plays, plus 1.5 s (60 s cap).
+  - interval: 250ms
+    then:
+      - lambda: id(wake_capture).set_voice_busy(id(va).is_running() || ${wake_mute_speaking_expr});
 
 switch:
   - platform: template

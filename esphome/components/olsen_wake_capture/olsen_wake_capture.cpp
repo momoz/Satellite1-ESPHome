@@ -224,7 +224,8 @@ void OlsenWakeCapture::loop() {
 
   if (this->pending_ && (int32_t) (millis() - this->pending_due_ms_) >= 0) {
     this->pending_ = false;
-    this->snapshot_(this->pending_label_, this->pending_trigger_, this->pending_word_);
+    this->snapshot_(this->pending_label_, this->pending_trigger_, this->pending_word_, this->pending_score_,
+                    this->pending_verdict_);
   }
 
   if (this->upload_status_pending_) {
@@ -280,13 +281,62 @@ void OlsenWakeCapture::schedule_capture_(uint8_t label, const char *trigger, con
   if (this->pending_) {
     // Finish the earlier capture now rather than dropping it.
     this->pending_ = false;
-    this->snapshot_(this->pending_label_, this->pending_trigger_, this->pending_word_);
+    this->snapshot_(this->pending_label_, this->pending_trigger_, this->pending_word_, this->pending_score_,
+                    this->pending_verdict_);
   }
   this->pending_ = true;
   this->pending_label_ = label;
   strlcpy(this->pending_trigger_, trigger, sizeof(this->pending_trigger_));
   this->pending_word_ = word.empty() ? this->default_word_ : word;
   this->pending_due_ms_ = millis() + this->post_roll_ms_;
+  this->pending_verdict_ = HA_NONE;
+  this->pending_score_ = Score{};
+  // A wake-driven clip carries the detection's scores; HA's rejection arrives a few seconds after it.
+  if (label != LABEL_NEGATIVE && label != LABEL_PROMPTED && this->det_ms_ != 0 && (millis() - this->det_ms_) <= 6000)
+    this->pending_score_ = this->det_score_;
+}
+
+void OlsenWakeCapture::note_detection(uint8_t max_p, uint8_t avg_p, uint8_t cutoff) {
+  this->det_score_.max = max_p;
+  this->det_score_.avg = avg_p;
+  this->det_score_.cutoff = cutoff;
+  this->det_ms_ = millis();
+  if (this->det_ms_ == 0)
+    this->det_ms_ = 1;
+}
+
+void OlsenWakeCapture::set_voice_busy(bool busy) {
+  const uint32_t now = millis();
+  if (busy && !this->busy_) {
+    this->busy_ = true;
+    this->busy_since_ms_ = now;
+  } else if (!busy && this->busy_) {
+    this->busy_ = false;
+    this->idle_since_ms_ = now == 0 ? 1 : now;
+  }
+  bool hold;
+  if (this->busy_) {
+    hold = (now - this->busy_since_ms_) < 60000;  // failsafe: a stuck "busy" never blocks uploads for long
+  } else {
+    hold = this->idle_since_ms_ != 0 && (now - this->idle_since_ms_) < 1500;
+  }
+  const bool was = this->hold_uploads_.exchange(hold);
+  if (was && !hold && this->upload_task_ != nullptr)
+    xTaskNotifyGive(this->upload_task_);
+}
+
+void OlsenWakeCapture::on_wake_word_verified() {
+  if (!this->training())
+    return;
+  if (this->clip_mutex_ != nullptr)
+    xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
+  int idx = this->find_recent_positive_(8000);
+  if (idx >= 0)
+    this->clips_[idx].ha_verdict = HA_ACCEPTED;
+  if (this->clip_mutex_ != nullptr)
+    xSemaphoreGive(this->clip_mutex_);
+  if (idx < 0 && this->pending_ && this->pending_label_ == LABEL_POSITIVE)
+    this->pending_verdict_ = HA_ACCEPTED;
 }
 
 void OlsenWakeCapture::on_wake_word_detected(const std::string &wake_word) {
@@ -311,6 +361,7 @@ void OlsenWakeCapture::on_wake_word_rejected() {
   int idx = this->find_recent_positive_(4000);
   if (idx >= 0) {
     this->clips_[idx].label = LABEL_REJECTED_POSITIVE;
+    this->clips_[idx].ha_verdict = HA_REJECTED;
     this->clips_[idx].uploaded = false;  // re-upload with new label if it already went out
     this->clips_[idx].upload_attempts = 0;
     if (this->clip_mutex_ != nullptr)
@@ -324,10 +375,12 @@ void OlsenWakeCapture::on_wake_word_rejected() {
 
   if (this->pending_ && this->pending_label_ == LABEL_POSITIVE) {
     this->pending_label_ = LABEL_REJECTED_POSITIVE;
+    this->pending_verdict_ = HA_REJECTED;
     return;
   }
   ESP_LOGI(TAG, "HA rejected wake word in training mode; capturing false_wake clip");
   this->schedule_capture_(LABEL_FALSE_WAKE, "rejected", this->last_detected_word_);
+  this->pending_verdict_ = HA_REJECTED;
 }
 
 void OlsenWakeCapture::capture_background() {
@@ -359,7 +412,8 @@ void OlsenWakeCapture::free_clip_(Clip &clip) {
   clip = Clip{};
 }
 
-void OlsenWakeCapture::snapshot_(uint8_t label, const char *trigger, const std::string &word) {
+void OlsenWakeCapture::snapshot_(uint8_t label, const char *trigger, const std::string &word, Score score,
+                                 uint8_t ha_verdict) {
   if (this->ring_ == nullptr)
     return;
 
@@ -436,6 +490,8 @@ void OlsenWakeCapture::snapshot_(uint8_t label, const char *trigger, const std::
   strlcpy(c.trigger, trigger, sizeof(c.trigger));
   strlcpy(c.captured_at, ts.c_str(), sizeof(c.captured_at));
   c.captured_ms = millis();
+  c.score = score;
+  c.ha_verdict = ha_verdict;
   if (label == LABEL_POSITIVE) {
     this->last_positive_id_ = c.id;
     this->last_positive_ms_ = c.captured_ms;
@@ -595,6 +651,8 @@ void OlsenWakeCapture::upload_loop_() {
       continue;
 
     for (;;) {
+      if (this->hold_uploads_.load())
+        break;  // set_voice_busy() wakes this task when the turn and its reply are over
       int slot = -1;
       if (this->clip_mutex_ != nullptr)
         xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
@@ -701,9 +759,14 @@ bool OlsenWakeCapture::post_clip_to_(Clip &clip, const std::string &post_url) {
       break;
   }
   const char *speaker = this->speaker_slug_(clip.speaker);
-  char notes[128];
-  snprintf(notes, sizeof(notes), "speaker=%s room=%s label=%s device_label=%s", speaker, this->room_.c_str(), label,
-           this->label_name_(clip.label));
+  const char *verdict = clip.ha_verdict == HA_ACCEPTED ? "accepted" : clip.ha_verdict == HA_REJECTED ? "rejected" : "none";
+  char notes[160];
+  snprintf(notes, sizeof(notes), "speaker=%s room=%s label=%s device_label=%s ha=%s", speaker, this->room_.c_str(),
+           label, this->label_name_(clip.label), verdict);
+  char maxbuf[4], avgbuf[4], cutbuf[4];
+  snprintf(maxbuf, sizeof(maxbuf), "%u", (unsigned) clip.score.max);
+  snprintf(avgbuf, sizeof(avgbuf), "%u", (unsigned) clip.score.avg);
+  snprintf(cutbuf, sizeof(cutbuf), "%u", (unsigned) clip.score.cutoff);
 
   esp_http_client_set_header(client, "Content-Type", "audio/wav");
   esp_http_client_set_header(client, "X-Audio-Format", "wav");
@@ -718,6 +781,14 @@ bool OlsenWakeCapture::post_clip_to_(Clip &clip, const std::string &post_url) {
   esp_http_client_set_header(client, "X-Clip-Id", idbuf);
   esp_http_client_set_header(client, "X-Mic-Channel", "mww");
   esp_http_client_set_header(client, "X-Notes", notes);
+  if (clip.score.cutoff != 0) {
+    // 0-255, the firmware's own scale (the trainer accepts 0-1 or 0-255).
+    esp_http_client_set_header(client, "X-Max-Probability", maxbuf);
+    esp_http_client_set_header(client, "X-Average-Probability", avgbuf);
+    esp_http_client_set_header(client, "X-Probability-Cutoff", cutbuf);
+  }
+  if (clip.ha_verdict != HA_NONE)
+    esp_http_client_set_header(client, "X-HA-Verdict", verdict);
   if (this->session_id_[0] != '\0')
     esp_http_client_set_header(client, "X-Session-Id", this->session_id_);
   if (this->settings_.token[0] != '\0')

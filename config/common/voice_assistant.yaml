@@ -10,6 +10,9 @@ substitutions:
   # Olsen-trained Tater model.
   hey_jarvis_model: https://fph-firmware-assets.s3.us-east-1.amazonaws.com/wake-word/hey_jarvis.json
   hey_jarvis_cutoffs: "247, 235, 212"
+  # OLSEN (moDev-2026.12.7-1): hey_jarvis cutoffs while Home Assistant verifies (Slightly, Moderately, Very).
+  # Default is the stock table below; the Olsen build sets its own for the Olsen-trained model.
+  hey_jarvis_verified_cutoffs: "128, 102, 77"
   # Phases of the Voice Assistant
   # The voice assistant is ready to be triggered by a wake word
   voice_assist_idle_phase_id: '1'
@@ -576,6 +579,7 @@ script:
           static const uint8_t OKAY_NABU[] = {217, 176, 143};   // 0.85 -> 0.000, 0.69 -> 0.376, 0.56 -> 0.751 FAPH
           static const uint8_t HEY_JARVIS[] = {${hey_jarvis_cutoffs}};  // stock v2: 0.97 -> 0.563, 0.92 -> 0.939, 0.83 -> 1.502 FAPH (OLSEN: substitution)
           static const uint8_t VERIFIED[] = {128, 102, 77};     // 0.50, 0.40, 0.30 while Home Assistant verifies
+          static const uint8_t HEY_JARVIS_VERIFIED[] = {${hey_jarvis_verified_cutoffs}};  // OLSEN: substitution
           const int level = id(wake_word_sensitivity_level);
           const bool custom = (level == 3);
           const int table = std::min(std::max(level, 0), 2);
@@ -591,11 +595,11 @@ script:
             if (model->get_id() != "okay_nabu" && model->get_id() != "hey_jarvis")
               continue;
             uint8_t cutoff;
-            if (custom && !verified) {
+            if (custom) {
+              // OLSEN (moDev-2026.12.7-1): Custom is the room's own tuned cutoff and keeps it while HA verifies too.
               cutoff = custom_cutoff;
             } else if (verified) {
-              // Custom has no measured verified table; use Slightly's 0.50, not Very's 0.30
-              cutoff = VERIFIED[custom ? 0 : table];
+              cutoff = model->get_id() == "hey_jarvis" ? HEY_JARVIS_VERIFIED[table] : VERIFIED[table];
             } else if (model->get_id() == "okay_nabu") {
               cutoff = OKAY_NABU[table];
             } else {

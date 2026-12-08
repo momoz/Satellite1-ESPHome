@@ -38,6 +38,20 @@ static constexpr uint8_t OLSEN_MAX_CLIPS = 8;
 static constexpr uint32_t OLSEN_SAMPLE_RATE = 16000;
 static constexpr uint32_t OLSEN_BYTES_PER_SEC = OLSEN_SAMPLE_RATE * 2;  // 16-bit mono
 
+// microWakeWord scores for the detection behind a clip, on the firmware's 0-255 scale (0 = unknown).
+struct Score {
+  uint8_t max{0};
+  uint8_t avg{0};
+  uint8_t cutoff{0};
+};
+
+// Home Assistant's verdict on a verified wake (wake word audio). 0 = not checked or not known yet.
+enum HaVerdict : uint8_t {
+  HA_NONE = 0,
+  HA_ACCEPTED = 1,
+  HA_REJECTED = 2,
+};
+
 enum ClipLabel : uint8_t {
   LABEL_POSITIVE = 0,
   LABEL_FALSE_WAKE = 1,
@@ -61,6 +75,8 @@ struct Clip {
   bool uploaded{false};
   bool uploading{false};
   uint32_t next_retry_ms{0};
+  Score score{};
+  uint8_t ha_verdict{HA_NONE};
 };
 
 struct StoredSettings {
@@ -107,6 +123,12 @@ class OlsenWakeCapture : public Component {
 
   void on_wake_word_detected(const std::string &wake_word);
   void on_wake_word_rejected();
+  /// Home Assistant accepted the wake it verified.
+  void on_wake_word_verified();
+  /// Scores of the detection microWakeWord is about to report (main loop, just before its trigger).
+  void note_detection(uint8_t max_p, uint8_t avg_p, uint8_t cutoff);
+  /// Main loop, ~4x a second: true while a voice turn runs or a reply plays. Uploads wait for it to clear.
+  void set_voice_busy(bool busy);
   void capture_background();
   void record_now();
   void retry_uploads();
@@ -118,7 +140,8 @@ class OlsenWakeCapture : public Component {
  protected:
   void on_audio_(const microphone::AudioCapture &capture);
   void schedule_capture_(uint8_t label, const char *trigger, const std::string &word);
-  void snapshot_(uint8_t label, const char *trigger, const std::string &word);
+  void snapshot_(uint8_t label, const char *trigger, const std::string &word, Score score = {},
+                 uint8_t ha_verdict = HA_NONE);
   void start_web_();
   void start_upload_task_();
   void upload_loop_();
@@ -179,6 +202,16 @@ class OlsenWakeCapture : public Component {
   uint8_t pending_label_{LABEL_POSITIVE};
   char pending_trigger_[16]{};
   std::string pending_word_;
+  Score pending_score_{};
+  uint8_t pending_verdict_{HA_NONE};
+  // Last detection's scores (main loop only).
+  Score det_score_{};
+  uint32_t det_ms_{0};
+  // Upload hold while the device is in a voice turn (Tater Native Firmware issue #25: uploads compete with the reply).
+  bool busy_{false};
+  uint32_t busy_since_ms_{0};
+  uint32_t idle_since_ms_{0};
+  std::atomic<bool> hold_uploads_{false};
 
   std::string last_detected_word_;
   uint32_t last_positive_ms_{0};
