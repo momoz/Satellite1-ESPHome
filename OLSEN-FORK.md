@@ -109,6 +109,16 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.7-1 (2026-12-07, built from b3fecbf, flashed on all five Sat1s 7:09-7:16 PM ET, feed published)
+
+Branch `olsen/verified-cutoff-telemetry`, merged into `olsen/integration`. Built on the Mac with `~/esphome-venv` (ESPHome 2026.12.0b1, flash 52.0%, RAM 42.4%).
+- **Cutoffs while Home Assistant verifies (wake word audio).** The stock table (0.50 / 0.40 / 0.30) was written for Voice PE's stock models; with the Olsen model calibrated at 0.95 it passed almost every near-miss to HA. New substitution `hey_jarvis_verified_cutoffs` (default the stock `128, 102, 77`; the Olsen wrapper sets `204, 191, 166` = 0.80 / 0.75 / 0.65). okay_nabu keeps the stock table.
+- **Custom keeps its own cutoff while HA verifies.** Before, Custom fell back to 0.50 whenever HA verified, so the Custom slider did nothing day to day.
+- **Clip scores and HA verdict.** `olsen_wake_capture` registers a microWakeWord detection callback (training-mode.yaml `on_boot`) and sends `X-Max-Probability`, `X-Average-Probability`, `X-Probability-Cutoff` (0-255) with wake-driven clips, plus `X-HA-Verdict` accepted/rejected (voice_assistant `on_wake_word_detected` while wake word audio is active, and `on_wake_word_rejected`). Trainer 26.12.07-15 stores the verdict.
+- **Uploads wait for the voice turn** (idea from Tater Native Firmware issue #25): a 250 ms interval calls `set_voice_busy(va.is_running() || wake_mute_speaking_expr)`; the upload task holds while busy plus 1.5 s, capped at 60 s.
+- OTA sha256 `592bf629b307f1128846568b2e30a398f286e963bc418818e2a346019ffe26b0` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.7-1-b3fecbf.ota.bin`). Rollback: 12.6-4 (`0dec14d7...`) from `~/sat1-flash`.
+- Each came back idle, Hey Jarvis, Slightly sensitive. Office was flashed first and checked before the others.
+
 ## moDev-2026.12.6-4 (2026-12-06, built from 14c304f, flashed on all five Sat1s, feed published)
 
 Swaps in Tater's Hey Jarvis v2 model. Branch `olsen/hey-jarvis-v2`, merged into `olsen/integration`. Two files: `config/olsen/wake-words/hey_jarvis_olsen.tflite` and a comment in `config/olsen/satellite1-training.yaml`. Same manifest, cutoff 0.95 and window 5, so the 0.95 / 0.92 / 0.83 cutoffs and the Custom level are unchanged. Everything from 12.6-3 is kept.
