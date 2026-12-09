@@ -109,6 +109,15 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.9-1 (2026-12-09, built from 13b2cad, flashed on all five Sat1s 10:43-10:47 AM ET, feed published)
+
+Fixes the wake scores never reaching the Trainer. Branch `olsen/wake-score-header`, merged into `olsen/integration`. One file: `config/olsen/training-mode.yaml`.
+- **Cause:** its `esphome: on_boot:` was a single mapping (`priority: 600 / then:`) while `satellite1.base.yaml` uses a list. In the package merge the mapping was dropped, so the hook that calls `note_detection()` was never compiled (`note_detection` did not appear in the generated main.cpp) and every clip went out with a zero cutoff, which suppresses `X-Max-Probability`, `X-Average-Probability` and `X-Probability-Cutoff`. None of 540 clips from Dec 7-9 carried them. Now written as a list item; the generated main.cpp contains the hook and the base on_boot is unchanged.
+- **Rule for this fork:** write every `on_boot` / `on_shutdown` as a list item (`- priority: ...`). A single mapping disappears silently when packages merge.
+- Model and everything else unchanged from 12.8-1 (Hey Jarvis v7). Built with `~/esphome-venv` (ESPHome 2026.12.0b1, flash 52.0%, RAM 42.4%). OTA sha256 `226a7fb9d30e5cdd743f69a2990d3d881e935ba8220249fcbdd1117619c1268a` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.9-1-13b2cad.ota.bin`).
+- Office first, then kitchen, living room, game room, master bedroom. All came back on 12.9-1, Hey Jarvis, Slightly sensitive.
+- **Rollback:** 12.8-1 (`0846035f...`, v7 without scores) or 12.7-1 (`592bf629...`, v2) from `~/sat1-flash`.
+
 ## moDev-2026.12.8-1 (2026-12-08, built from f104109, flashed on all five Sat1s 10:24-10:28 PM ET, feed published)
 
 Swaps in Tater's Hey Jarvis v7 model, the first run trained only on hand-confirmed samples. Branch `olsen/hey-jarvis-v7`, merged into `olsen/integration`. Two files: `config/olsen/wake-words/hey_jarvis_olsen.tflite` and a comment in `config/olsen/satellite1-training.yaml`. Same manifest, cutoff 0.95 and window 5 (Tater's v7 manifest matches), so every cutoff table and the Custom level are unchanged. Everything from 12.7-1 is kept.
