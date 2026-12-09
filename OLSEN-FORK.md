@@ -109,6 +109,14 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.8-1 (2026-12-08, built from f104109, flashed on all five Sat1s 10:24-10:28 PM ET, feed published)
+
+Swaps in Tater's Hey Jarvis v7 model, the first run trained only on hand-confirmed samples. Branch `olsen/hey-jarvis-v7`, merged into `olsen/integration`. Two files: `config/olsen/wake-words/hey_jarvis_olsen.tflite` and a comment in `config/olsen/satellite1-training.yaml`. Same manifest, cutoff 0.95 and window 5 (Tater's v7 manifest matches), so every cutoff table and the Custom level are unchanged. Everything from 12.7-1 is kept.
+- **Model:** Tater run `20261209T024929_860443_0000-full` (v7, Good): recall 90.4%, 0.00 false accepts/h, threshold 0.95, window 5. tflite sha256 `b904e46566e24018e4adeb95633e3b18776ab96e1755096163c7b1ebd9ff1f3c`. Trade-off against v2: fewer false wakes, lower recall (v2 95.7%, 0.10/h).
+- Built on the Mac with `~/esphome-venv` (ESPHome 2026.12.0b1, flash 52.0%, RAM 42.4%). OTA sha256 `0846035f2394cf552450232fc9bb77a7e34d6a5d135ad0897af2bd33006d75e0` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.8-1-f104109.ota.bin`).
+- Flashed office first (checked: Hey Jarvis, Slightly), then kitchen, living room, game room, master bedroom. All came back on 12.8-1, Hey Jarvis, Slightly sensitive.
+- **Rollback to v2:** flash 12.7-1 (`592bf629...`, `~/sat1-flash/sat1-olsen-training-moDev-2026.12.7-1-b3fecbf.ota.bin`) and publish the feed at 12.7-1 again.
+
 ## moDev-2026.12.7-1 (2026-12-07, built from b3fecbf, flashed on all five Sat1s 7:09-7:16 PM ET, feed published)
 
 Branch `olsen/verified-cutoff-telemetry`, merged into `olsen/integration`. Built on the Mac with `~/esphome-venv` (ESPHome 2026.12.0b1, flash 52.0%, RAM 42.4%).
