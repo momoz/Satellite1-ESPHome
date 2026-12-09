@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.7-1",
+  "version": "moDev-2026.12.8-1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.7-1.ota.bin",
-        "md5": "fa83f372f9798e2756159d41d4fe81c0",
-        "sha256": "592bf629b307f1128846568b2e30a398f286e963bc418818e2a346019ffe26b0",
-        "summary": "Olsen cutoffs while HA verifies; Custom keeps its cutoff; clip scores and HA verdict; uploads wait for the reply",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.8-1.ota.bin",
+        "md5": "980704e49646bbfc60a0e7155ce39be5",
+        "sha256": "0846035f2394cf552450232fc9bb77a7e34d6a5d135ad0897af2bd33006d75e0",
+        "summary": "Hey Jarvis v7 model (Tater run 20261209T024929): 0.00 false accepts/h, 90.4% recall",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
