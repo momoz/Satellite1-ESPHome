@@ -52,14 +52,16 @@ micro_wake_word:
     - lambda: id(wake_capture).on_wake_word_detected(wake_word);
 
 esphome:
+  # A list item, like satellite1.base.yaml's on_boot: written as a single mapping it was dropped when the
+  # packages merged, so no clip carried its wake scores (moDev-2026.12.7-1 to 12.8-1).
   on_boot:
-    priority: 600
-    then:
-      # Scores of each detection (max / average window probability and the cutoff in force), sent with the clip.
-      - lambda: |-
-          id(mww).add_on_wake_word_detected_callback([](const micro_wake_word::DetectionEvent &e) {
-            id(wake_capture).note_detection(e.max_probability, e.average_probability, e.probability_cutoff);
-          });
+    - priority: 600
+      then:
+        # Scores of each detection (max / average window probability and the cutoff in force), sent with the clip.
+        - lambda: |-
+            id(mww).add_on_wake_word_detected_callback([](const micro_wake_word::DetectionEvent &e) {
+              id(wake_capture).note_detection(e.max_probability, e.average_probability, e.probability_cutoff);
+            });
 
 voice_assistant:
   on_wake_word_rejected:
