@@ -7,14 +7,15 @@ substitutions:
   olsen_room: office
   olsen_trainer_url: "http://192.168.1.20:8790"
   # Used automatically if the companion at the Trainer URL does not answer.
-  # Olsen-trained "Hey Jarvis" v7 (Tater Apple Silicon trainer, run 20261209T024929_860443_0000-full,
-  # recall 90.4%, 0.00 false accepts/h at cutoff 0.95, window 5; rated Good; first run on hand-confirmed
-  # samples only). v2 was run 20261206T161234_942561_0000-full (95.7%, 0.10/h); v1 was run
-  # 20261205T153923_711372_0000-full (97.1%, 0.31/h). Replaces the stock hey_jarvis model
-  # under the same id, so HA's wake word select, the web UI login and the sensitivity select keep working.
+  # Olsen-trained "Hey Jarvis" v9 (Tater Apple Silicon trainer, run 20261210T142057_650529_0000-full,
+  # recall 96.0%, 0.10 false accepts/h at cutoff 0.97, window 3; rated Excellent; hand-confirmed samples).
+  # On the Trainer's held-out house clips v9 woke on 77% of Hey Jarvis at the 0.80 verified cutoff vs v7's 52%.
+  # v7 was run 20261209T024929_860443_0000-full (90.4%, 0.00/h); v2 was run 20261206T161234_942561_0000-full
+  # (95.7%, 0.10/h). Replaces the stock hey_jarvis model under the same id, so HA's wake word select, the
+  # web UI login and the sensitivity select keep working.
   hey_jarvis_model: wake-words/hey_jarvis_olsen.json
-  # 0.95 (Tater's calibrated cutoff), 0.92, 0.83
-  hey_jarvis_cutoffs: "242, 235, 212"
+  # 0.97 (Tater's calibrated cutoff for v9), 0.92, 0.83
+  hey_jarvis_cutoffs: "247, 235, 212"
   # While Home Assistant verifies: 0.80, 0.75, 0.65. The stock 0.50 / 0.40 / 0.30 left almost every
   # near-miss to HA for a model calibrated at 0.95.
   hey_jarvis_verified_cutoffs: "204, 191, 166"
