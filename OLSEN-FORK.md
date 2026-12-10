@@ -109,6 +109,15 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.10-1 (2026-12-10, built from e8106d9, flashed on all five Sat1s 11:30-11:34 AM ET, feed published)
+
+Swaps in Tater's Hey Jarvis v9. Branch `olsen/hey-jarvis-v9`, merged into `olsen/integration`. Three files: `config/olsen/wake-words/hey_jarvis_olsen.tflite`, `hey_jarvis_olsen.json` (cutoff 0.97, window 3 from Tater's v9 manifest) and `config/olsen/satellite1-training.yaml` (Slightly cutoff 242 -> 247 = 0.97; verified cutoffs 204/191/166 unchanged). Everything from 12.9-1 is kept, including the wake score headers.
+- **Model:** Tater run `20261210T142057_650529_0000-full` (v9, Excellent): recall 96.0%, 0.10 false accepts/h, threshold 0.97, window 3. tflite sha256 `4c9683363a392be9d6121a2571cdeeb9c85cff57a94218fb716edba23f2b7ace`.
+- **Why v9 over v7:** on the Trainer's 196 held-out house clips (not in any training set), at the 0.80 cutoff the Sat1s use while HA verifies, v9 woke on 97-99 of 126 Hey Jarvis (77-79%) vs v7 65-70 (52-56%); Donna's clips gained the most. Cost: it fired on 16-17 of 70 rejected clips vs v7 13. v8 was worse than v9 on both; v2 fired on 45 of 70.
+- Built with `~/esphome-venv` (ESPHome 2026.12.0b1, flash 52.0%, RAM 42.4%). OTA sha256 `1eef580b7e53d4b6ad9c40419f8ce2fc2bb962eb080217ec6952690b6c4c7d54` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.10-1-e8106d9.ota.bin`).
+- Office first (checked: 12.10-1, Hey Jarvis, Slightly, training on), then kitchen, living room, game room, master bedroom.
+- **Rollback to v7:** flash 12.9-1 (`226a7fb9...`, `~/sat1-flash/sat1-olsen-training-moDev-2026.12.9-1-13b2cad.ota.bin`) and publish the feed at 12.9-1 again.
+
 ## moDev-2026.12.9-1 (2026-12-09, built from 13b2cad, flashed on all five Sat1s 10:43-10:47 AM ET, feed published)
 
 Fixes the wake scores never reaching the Trainer. Branch `olsen/wake-score-header`, merged into `olsen/integration`. One file: `config/olsen/training-mode.yaml`.
