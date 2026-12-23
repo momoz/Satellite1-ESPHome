@@ -109,7 +109,7 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
-## moDev-2026.12.22-1 (2026-12-22, branch `olsen/fph-v0.3.0`, built and NOT flashed, feed not published)
+## moDev-2026.12.22-1 (2026-12-22, built from 4567922, flashed on all five Sat1s 10:52 PM (office) and 11:21-11:24 PM ET, feed published)
 
 Merges FutureProofHomes v0.3.0 (upstream `main` 0c93a41) into `olsen/integration` and builds on ESPHome 2026.12.2.
 - **Taken from v0.3.0:** XMOS v1.2.0 stable (the first boot reflashes the XMOS); FPH's speaker EQ (the `satellite1`
@@ -128,7 +128,8 @@ Merges FutureProofHomes v0.3.0 (upstream `main` 0c93a41) into `olsen/integration
   `note_detection` hook present.
 - Built with `~/esphome-venv-2026.12.2` (separate venv; `~/esphome-venv` stays on 2026.12.0b1 for rollback builds).
   Flash 52.1%, RAM 42.4%. OTA sha256 `88bba01e361be4e7501f24d4776ac73ddab7a1cf3dbe1a74f2eccbafb15b0992`.
-- **Before flashing:** office first; check XMOS reflash completes (XMOS firmware sensor shows v1.2.0), audio, wake word,
+- Office first: XMOS reflashed to v1.2.0 in ~30 s, EQ profile Off, Hey Jarvis/Slightly, training on; two test wakes reached the Trainer with scores (#2033, #2034). Then kitchen, living room, game room, master bedroom.
+- **Checklist used:** office first; check XMOS reflash completes (XMOS firmware sensor shows v1.2.0), audio, wake word,
   training-mode clips with scores reaching the Trainer, then the rest. **Rollback:** 12.10-1 from `~/sat1-flash`.
   Going back also leaves the XMOS on v1.2.0 unless the older image reflashes it (it embeds v1.1.0-beta.2 and
   auto-flashes on boot when it differs).
