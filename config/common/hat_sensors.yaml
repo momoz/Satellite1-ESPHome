@@ -22,12 +22,14 @@ sensor:
       filters:
         - offset: ${temp_offset}
         - lambda: "return x + id(temp_offset_ui).state;"
+        - delta: 0.5        # only publish if changed by >= 0.5 °C
     humidity:
       name: Humidity
       id: humidity_sensor
       filters:
         - offset: ${humidity_offset}
         - lambda: "return x + id(humidity_offset_ui).state;"
+        - delta: 1.0        # only publish if changed by >= 1 %
 
   - platform: ltr_als_ps
     id: ltr_als_sensor
@@ -50,6 +52,7 @@ sensor:
             const float factor = id(ambient_light_calibration_factor).state;
             return std::isfinite(factor) && factor >= 0.1f && factor <= 5.0f ? factor : 1.0f;
         - lambda: "return x + id(lux_offset_ui).state;"
+        - delta: 1.0        # only publish if changed by >= 1 LUX
 
 number:
   - platform: template

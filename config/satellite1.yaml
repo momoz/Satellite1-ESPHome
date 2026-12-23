@@ -27,7 +27,7 @@ packages:
   # This is an inline package to prefix the on_client_connected with the wait_until action
   # It must appear before the actual package so it becomes the original config and the
   # on_client_connected list from the package config is appended onto this one.
-  va_connected_wait_for_ble_and_flasher:
+  va_connected_wait_for_network_and_flasher:
     voice_assistant:
       on_client_connected:
         - wait_until:
@@ -38,7 +38,6 @@ packages:
         - delay: 2s
 
   base: !include satellite1.base.yaml
-  dsp: !include common/dsp.yaml
   wifi: ${ wifi_config if network == "wifi" or network == "unified" else {} }
   ethernet: ${ ethernet_config if network == "ethernet" or network == "unified" else {} }
 
@@ -112,7 +111,6 @@ external_components:
       - micro_wake_word
       - mww_runtime_loader
       - satellite1
-      - satellite1_dsp
       - satellite1_radar
       - satellite1_ring
       - satellite1_web_ui

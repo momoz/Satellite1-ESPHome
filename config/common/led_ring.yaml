@@ -284,7 +284,7 @@ light:
             index = (index + 1);
 
 script:
-  # Master script controlling the LEDs, based on different conditions : initialization in progress, wifi and api connected and voice assistant phase.
+  # Master script controlling LEDs from initialization, network/API readiness and voice assistant phase.
   # For the sake of simplicity and re-usability, the script calls child scripts defined below.
   # This script will be called every time one of these conditions is changing.
   - id: control_leds

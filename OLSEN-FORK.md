@@ -109,6 +109,30 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.22-1 (2026-12-22, branch `olsen/fph-v0.3.0`, built and NOT flashed, feed not published)
+
+Merges FutureProofHomes v0.3.0 (upstream `main` 0c93a41) into `olsen/integration` and builds on ESPHome 2026.12.2.
+- **Taken from v0.3.0:** XMOS v1.2.0 stable (the first boot reflashes the XMOS); FPH's speaker EQ (the `satellite1`
+  component's `speaker_eq`, an "EQ profile" select in HA: Black crossover after 9/26, Red before, Off by default);
+  the XMOS SPI timing fix; delta filters on temperature (0.5 C), humidity (1 point) and light (1 lux), kept after the
+  Olsen calibration factor and lux offset.
+- **Not taken:** FPH's new network stack (`common/network.yaml`, `w5500_link_monitor`, the reworked `ethernet`
+  component, `network_controller`). It changes how Wi-Fi starts at boot and only matters with FPH's PoE board, so we
+  keep our own `common/wifi_improv.yaml` + `common/ethernet.yaml` and our `ethernet` component. FPH's files are in the
+  tree but not included. FPH's `partitions.csv` is not used either: per FPH #623 it only changes factory images, OTA
+  images are unaffected. Our table (app0/app1 7872K, nvs 448K, coredump 64K) is unchanged.
+- **Dropped:** our `satellite1_dsp` (web UI Audio > Equalizer page). It speaks the same XMOS EQ resource (231) as FPH's
+  `speaker_eq`, so the two would fight on XMOS v1.2.0; it never had an effect on v1.1.0-beta.2. Without `dsp_id` the
+  web UI hides the Equalizer page.
+- Wake word unchanged from 12.10-1: Hey Jarvis v9, `WakeWordModel("hey_jarvis", ..., 137984, 247, 3, ...)`,
+  `note_detection` hook present.
+- Built with `~/esphome-venv-2026.12.2` (separate venv; `~/esphome-venv` stays on 2026.12.0b1 for rollback builds).
+  Flash 52.1%, RAM 42.4%. OTA sha256 `88bba01e361be4e7501f24d4776ac73ddab7a1cf3dbe1a74f2eccbafb15b0992`.
+- **Before flashing:** office first; check XMOS reflash completes (XMOS firmware sensor shows v1.2.0), audio, wake word,
+  training-mode clips with scores reaching the Trainer, then the rest. **Rollback:** 12.10-1 from `~/sat1-flash`.
+  Going back also leaves the XMOS on v1.2.0 unless the older image reflashes it (it embeds v1.1.0-beta.2 and
+  auto-flashes on boot when it differs).
+
 ## moDev-2026.12.10-1 (2026-12-10, built from e8106d9, flashed on all five Sat1s 11:30-11:34 AM ET, feed published)
 
 Swaps in Tater's Hey Jarvis v9. Branch `olsen/hey-jarvis-v9`, merged into `olsen/integration`. Three files: `config/olsen/wake-words/hey_jarvis_olsen.tflite`, `hey_jarvis_olsen.json` (cutoff 0.97, window 3 from Tater's v9 manifest) and `config/olsen/satellite1-training.yaml` (Slightly cutoff 242 -> 247 = 0.97; verified cutoffs 204/191/166 unchanged). Everything from 12.9-1 is kept, including the wake score headers.

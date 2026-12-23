@@ -13,10 +13,10 @@ substitutions:
   component_name: Core
 
   esp32_fw_version: dev
-  # OLSEN: kept on the released XMOS v1.1.0-beta.2 that every Sat1 already runs. FPH web_ui_v2 pins the
-  # v1.1.0-dev.25 pre-release (speaker EQ for the Audio > Equalizer page); not adopted, so that page's
-  # EQ has no effect and no XMOS reflash happens on first boot.
-  xmos_fw_version: "v1.1.0-beta.2"
+  # OLSEN: FPH v0.3.0's stable XMOS v1.2.0 (onboard speaker EQ, driven by the satellite1 component's
+  # speaker_eq and the "EQ profile" select in common/dsp.yaml). The first boot after this firmware
+  # reflashes the XMOS automatically (xmos_auto_flash_on_boot).
+  xmos_fw_version: "v1.2.0"
   # Empty embeds the GitHub release named by xmos_fw_version. To embed a local XMOS build instead,
   # pass absolute paths on the command line along with its version:
   #   esphome -s xmos_fw_version v1.1.0-dev.8 -s xmos_fw_image /abs/x.factory.bin \
@@ -95,6 +95,7 @@ packages:
   buttons: !include common/buttons.yaml
   ha: !include common/home_assistant.yaml
   spk: !include common/speaker.yaml
+  dsp: !include common/dsp.yaml
   mp: !include common/media_player.yaml
   va: !include common/voice_assistant.yaml
   # An inline package purely for where it sits: handing the routing targets their volumes back has
@@ -142,6 +143,9 @@ packages:
   ## OPTIONAL COMPONENTS
   # debug: !include common/debug.yaml
 
+# OLSEN: FPH v0.3.0 extends network_prepare_restart here (common/network.yaml). We keep our own
+# network/Ethernet stack (common/wifi_improv.yaml, common/ethernet.yaml), which has no such script.
+
 fusb302b:
   id: pd_fusb302b
   irq_pin: GPIO1
@@ -172,6 +176,7 @@ status_led:
 satellite1:
   id: satellite1_id
   spi_id: spi_0
+  spi_drive_strength: ${satellite1_spi_drive_strength}
   cs_pin: GPIO10
   data_rate: 8000000
   spi_mode: MODE3
