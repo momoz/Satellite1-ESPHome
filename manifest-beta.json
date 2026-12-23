@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.10-1",
+  "version": "moDev-2026.12.22-1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.10-1.ota.bin",
-        "md5": "01dbcf823a046d1da65bc817f85ddab8",
-        "sha256": "1eef580b7e53d4b6ad9c40419f8ce2fc2bb962eb080217ec6952690b6c4c7d54",
-        "summary": "Hey Jarvis v9 (Tater run 20261210T142057)",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.22-1.ota.bin",
+        "md5": "9f20459dcead0b0108ea71dc5da6131f",
+        "sha256": "88bba01e361be4e7501f24d4776ac73ddab7a1cf3dbe1a74f2eccbafb15b0992",
+        "summary": "FPH v0.3.0 on ESPHome 2026.12.2: XMOS v1.2.0, EQ profile select, quieter sensor history. Hey Jarvis v9 unchanged.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
