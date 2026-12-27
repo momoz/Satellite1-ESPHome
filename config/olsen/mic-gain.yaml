@@ -1,0 +1,53 @@
+# Olsen mic gain settings, in Home Assistant (Configuration).
+#
+# Wake Mic Gain: the multiplier on the audio the wake word model hears (XMOS channel 1, the noise-suppressed
+# output, which has no AGC). FPH set 6 before XMOS v1.1.0 added a fixed 10x mic gain at capture, so since
+# then the model hears about 10x the level it was tuned for (FPH issue #661: false wakes on TV and
+# conversation; gain 1 cut them on one device and still woke at 20 ft). Default 6 = unchanged. Training
+# clips follow the same gain, so the Trainer keeps receiving exactly what the model heard, and each clip's
+# notes carry "gain=N" so clips from before and after a change can be told apart.
+#
+# Voice Mic Gain: the multiplier on the request audio sent to Home Assistant after the wake word
+# (channel 0, after the XMOS AGC). From FPH PR #660 for Sat1s whose requests reach HA too quiet for
+# speech-to-text. Default 1 = unchanged. High values clip loud speech.
+#
+# Needs training-mode.yaml in the same build (it sets id(wake_capture)'s gain too).
+substitutions:
+  olsen_wake_gain_default: "6"
+
+number:
+  - platform: template
+    name: Wake Mic Gain
+    id: olsen_wake_mic_gain
+    icon: mdi:microphone-settings
+    entity_category: config
+    mode: box
+    min_value: 1
+    max_value: 6
+    step: 1
+    initial_value: ${olsen_wake_gain_default}
+    restore_value: true
+    optimistic: true
+    on_value:
+      - lambda: |-
+          const int32_t g = static_cast<int32_t>(x);
+          id(wake_word_microphone_source)->set_gain_factor(g);
+          if (id(wake_capture)->get_microphone_source() != nullptr)
+            id(wake_capture)->get_microphone_source()->set_gain_factor(g);
+          ESP_LOGI("olsen_gain", "Wake mic gain %d", (int) g);
+  - platform: template
+    name: Voice Mic Gain
+    id: olsen_voice_mic_gain
+    icon: mdi:microphone-plus
+    entity_category: config
+    mode: box
+    min_value: 1
+    max_value: 8
+    step: 1
+    initial_value: 1
+    restore_value: true
+    optimistic: true
+    on_value:
+      - lambda: |-
+          id(va_microphone_source)->set_gain_factor(static_cast<int32_t>(x));
+          ESP_LOGI("olsen_gain", "Voice mic gain %d", (int) x);

@@ -26,3 +26,4 @@ packages:
   olsen_training: !include training-mode.yaml
   olsen_diagnostics: !include diagnostics.yaml
   olsen_followup: !include followup-listening.yaml
+  olsen_mic_gain: !include mic-gain.yaml

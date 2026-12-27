@@ -94,6 +94,8 @@ class OlsenWakeCapture : public Component {
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
   void set_microphone_source(microphone::MicrophoneSource *source) { this->mic_source_ = source; }
+  // OLSEN: read by the Wake Mic Gain setting (config/olsen/mic-gain.yaml), so clips follow the model's gain.
+  microphone::MicrophoneSource *get_microphone_source() { return this->mic_source_; }
   void set_room(const std::string &room) { this->room_ = room; }
   void add_room_for_mac(const std::string &mac_suffix, const std::string &room) {
     this->rooms_by_mac_.emplace_back(mac_suffix, room);

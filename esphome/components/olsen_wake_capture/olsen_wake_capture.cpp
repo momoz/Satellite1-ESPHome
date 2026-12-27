@@ -761,8 +761,9 @@ bool OlsenWakeCapture::post_clip_to_(Clip &clip, const std::string &post_url) {
   const char *speaker = this->speaker_slug_(clip.speaker);
   const char *verdict = clip.ha_verdict == HA_ACCEPTED ? "accepted" : clip.ha_verdict == HA_REJECTED ? "rejected" : "none";
   char notes[160];
-  snprintf(notes, sizeof(notes), "speaker=%s room=%s label=%s device_label=%s ha=%s", speaker, this->room_.c_str(),
-           label, this->label_name_(clip.label), verdict);
+  const int gain = this->mic_source_ != nullptr ? (int) this->mic_source_->get_gain_factor() : 0;
+  snprintf(notes, sizeof(notes), "speaker=%s room=%s label=%s device_label=%s ha=%s gain=%d", speaker,
+           this->room_.c_str(), label, this->label_name_(clip.label), verdict, gain);
   char maxbuf[4], avgbuf[4], cutbuf[4];
   snprintf(maxbuf, sizeof(maxbuf), "%u", (unsigned) clip.score.max);
   snprintf(avgbuf, sizeof(avgbuf), "%u", (unsigned) clip.score.avg);
