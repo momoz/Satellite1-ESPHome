@@ -5,6 +5,9 @@ sendspin:
 media_source:
   - platform: sendspin
     id: sendspin_media_source
+    # OLSEN: port of Voice PE #692 - the media source's task stacks in PSRAM too (the hub's already are),
+    # leaving more internal RAM for audio and Wi-Fi.
+    task_stack_in_psram: true
     codecs: [FLAC, PCM]
     static_delay_adjustable: true
 
