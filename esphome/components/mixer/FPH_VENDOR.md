@@ -1,7 +1,7 @@
 # Vendored mixer — FutureProofHomes
 
 This directory is a **byte-identical copy of upstream ESPHome's `mixer` component**, pinned to the
-exact version in `requirements.txt` (currently **2026.10.2**), **except for one addition**, marked
+exact version in `requirements.txt` (currently **2026.12.2**), **except for one addition**, marked
 with `// FPH:`.
 
 ## The one diff
@@ -47,3 +47,6 @@ PR a per-source gain upstream to esphome/esphome. Once released, delete this dir
 momoz/Satellite1-ESPHome `olsen/web-ui-v2` builds with ESPHome 2026.12.0b1 (ESP-IDF 6.1.1), not the 2026.10.2 this was
 vendored from. Re-synced by copying `esphome/components/mixer/` from the 2026.12.0b1 package and re-applying
 exactly the FPH-marked lines above (diff taken against the 2026.10.2 wheel). Nothing else differs from 2026.12.0b1.
+
+2026-12-26: re-checked against the ESPHome 2026.12.2 wheel (the version this fork builds with). The non-marked code
+is byte-identical to the built-in, including 2026.12's wake word audio; only the marked lines above differ.

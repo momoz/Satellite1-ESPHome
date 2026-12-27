@@ -223,12 +223,6 @@ class VoiceAssistant final : public Component {
   uint8_t get_followup_mode() const { return this->followup_mode_; }
   void set_followup_media_busy(bool busy) { this->followup_media_busy_ = busy; }
   bool get_followup_media_busy() const { return this->followup_media_busy_; }
-  void set_followup_quiet_timeout(uint32_t ms) { this->followup_quiet_timeout_ms_ = ms; }
-  // Home Assistant's raw verdict for the last answer, before the mode filtered it (diagnostics).
-  bool get_ha_continue_conversation() const { return this->ha_continue_conversation_; }
-  // True from a Smart quiet-window close until the next start, so the run's trailing
-  // stt-no-text-recognized error is not shown as a fault.
-  bool followup_quiet_expired() const { return this->followup_quiet_expired_; }
 
   void set_use_wake_word(bool use_wake_word) { this->use_wake_word_ = use_wake_word; }
 

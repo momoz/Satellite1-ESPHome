@@ -931,7 +931,7 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
 void VoiceAssistant::request_stop() {
   this->continuous_ = false;
   this->continue_conversation_ = false;
-  this->ha_continue_conversation_ = false;
+  this->ha_continue_conversation_ = false;  // OLSEN
   this->followup_quiet_reset_();  // OLSEN
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->start_with_detection_ = false;
