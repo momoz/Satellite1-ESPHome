@@ -109,6 +109,15 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.26-1 (2026-12-26, built from b3b3490 on `olsen/sync-2026-12-26`, NOT flashed, feed not published)
+
+- **Synced with FPH `develop`** 07956f3 (PR #618, ESPHome 2026.11 audio DACs). Already covered by our 2026.12 port, so the merge keeps ours; `olsen/integration` is now 0 behind FPH develop/main/staging. FPH's `feature/web_ui_v2` has had nothing new since 2026-11-17 and is fully in.
+- **Wake Mic Gain** (HA number, 1-6, default 6 = unchanged; `config/olsen/mic-gain.yaml`). FPH #661: XMOS v1.1.0+ (including the v1.1.0-beta.2 we ran) applies a fixed 10x mic gain, and the wake word source still adds 6x. Training clips follow the same gain and carry `gain=N` in their notes.
+- **Voice Mic Gain** (HA number, 1-8, default 1 = unchanged), from FPH PR #660, for request audio that reaches HA too quiet.
+- **Sendspin media source task stacks in PSRAM** (port of Voice PE #692).
+- **Vendored-copy audit against ESPHome 2026.12.2:** keep all ten. micro_wake_word, mixer, voice_assistant and sendspin are already slim (only FPH/OLSEN-marked lines differ; 2026.12's wake word audio is byte-identical). i2s_audio, speaker_source, fusb302b, ltr_als_ps and tas2780 are FPH forks the config depends on. ethernet is inert in Wi-Fi builds. Three unused Follow-up Listening helpers dropped.
+- Built with `~/esphome-venv-2026.12.2` (flash 52.1%, RAM 42.4%). OTA sha256 `cedfc5c4bd33a488cb0950b2d7fa086661ac03505f00176f7f4ba3c8203d7408` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.26-1-b3b3490.ota.bin`). Rollback: 12.22-1 (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.22-1-4567922.ota.bin`).
+
 ## moDev-2026.12.22-1 (2026-12-22, built from 4567922, flashed on all five Sat1s 10:52 PM (office) and 11:21-11:24 PM ET, feed published)
 
 Merges FutureProofHomes v0.3.0 (upstream `main` 0c93a41) into `olsen/integration` and builds on ESPHome 2026.12.2.
