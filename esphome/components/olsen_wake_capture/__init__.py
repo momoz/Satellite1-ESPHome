@@ -24,6 +24,7 @@ CONF_TRAINER_TOKEN_TEXT = "trainer_token_text"
 CONF_AUTO_OFF_NUMBER = "auto_off_number"
 CONF_CLIP_COUNT_SENSOR = "clip_count_sensor"
 CONF_STATUS_SENSOR = "status_sensor"
+CONF_SESSION_SENSOR = "session_sensor"
 CONF_CLIPS_SENT_SENSOR = "clips_sent_sensor"
 CONF_DEFAULT_TRAINER_URL = "default_trainer_url"
 CONF_FALLBACK_TRAINER_URL = "fallback_trainer_url"
@@ -60,6 +61,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_AUTO_OFF_NUMBER): cv.use_id(number.Number),
             cv.Optional(CONF_CLIP_COUNT_SENSOR): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_STATUS_SENSOR): cv.use_id(text_sensor.TextSensor),
+            # What the trainer's recording session for this device is doing ("None" when there is none).
+            cv.Optional(CONF_SESSION_SENSOR): cv.use_id(text_sensor.TextSensor),
             cv.Optional(CONF_CLIPS_SENT_SENSOR): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_DEFAULT_TRAINER_URL, default=""): cv.string,
             cv.Optional(CONF_FALLBACK_TRAINER_URL, default=""): cv.string,
@@ -103,6 +106,8 @@ async def to_code(config):
         cg.add(var.set_clip_count_sensor(await cg.get_variable(config[CONF_CLIP_COUNT_SENSOR])))
     if CONF_STATUS_SENSOR in config:
         cg.add(var.set_status_sensor(await cg.get_variable(config[CONF_STATUS_SENSOR])))
+    if CONF_SESSION_SENSOR in config:
+        cg.add(var.set_session_sensor(await cg.get_variable(config[CONF_SESSION_SENSOR])))
     if CONF_CLIPS_SENT_SENSOR in config:
         cg.add(var.set_clips_sent_sensor(await cg.get_variable(config[CONF_CLIPS_SENT_SENSOR])))
     cg.add(var.set_default_trainer_url(config[CONF_DEFAULT_TRAINER_URL]))

@@ -43,6 +43,7 @@ olsen_wake_capture:
   auto_off_number: olsen_training_auto_off
   clip_count_sensor: olsen_clip_count
   status_sensor: olsen_training_status
+  session_sensor: olsen_training_session
   clips_sent_sensor: olsen_clips_sent
   default_trainer_url: ${olsen_trainer_url}
   fallback_trainer_url: ${olsen_trainer_fallback_url}
@@ -168,6 +169,13 @@ button:
     icon: mdi:upload
     on_press:
       - lambda: id(wake_capture).retry_uploads();
+  # Ends the trainer's recording session for this Sat1. Training Mode stays on, so everyday clips keep coming.
+  - platform: template
+    id: olsen_stop_session
+    name: "Training Stop Session"
+    icon: mdi:stop-circle-outline
+    on_press:
+      - lambda: id(wake_capture).stop_session();
 
 sensor:
   - platform: template
@@ -186,3 +194,8 @@ text_sensor:
     id: olsen_training_status
     name: "Training Status"
     icon: mdi:information-outline
+  # None, Saying Hey Jarvis, Room sound, Catching false wakes, Natural wakes or Trainer not answering.
+  - platform: template
+    id: olsen_training_session
+    name: "Training Session"
+    icon: mdi:record-rec

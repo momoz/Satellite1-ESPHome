@@ -58,6 +58,7 @@ enum ClipLabel : uint8_t {
   LABEL_REJECTED_POSITIVE = 2,
   LABEL_NEGATIVE = 3,  // manual background capture
   LABEL_PROMPTED = 4,  // "Training Record Now"
+  LABEL_SESSION_FALSE_WAKE = 5,  // a wake during a "Catch false wakes" session, whatever HA decided
 };
 
 struct Clip {
@@ -114,6 +115,7 @@ class OlsenWakeCapture : public Component {
   void set_auto_off_number(number::Number *n) { this->auto_off_number_ = n; }
   void set_clip_count_sensor(sensor::Sensor *s) { this->clip_count_sensor_ = s; }
   void set_status_sensor(text_sensor::TextSensor *s) { this->status_sensor_ = s; }
+  void set_session_sensor(text_sensor::TextSensor *s) { this->session_sensor_ = s; }
 
   // HA / web actions
   void set_training(bool on);
@@ -134,6 +136,8 @@ class OlsenWakeCapture : public Component {
   void capture_background();
   void record_now();
   void retry_uploads();
+  /// Ends this device's recording session in the trainer. Training Mode stays as it is.
+  void stop_session();
   void set_trainer_token(const std::string &token);
   void set_default_trainer_url(const std::string &url) { this->default_url_ = url; }
   void set_fallback_trainer_url(const std::string &url) { this->fallback_url_ = url; }
@@ -155,12 +159,18 @@ class OlsenWakeCapture : public Component {
   const char *speaker_name_(uint8_t index) const;
   const char *label_name_(uint8_t label) const;
   std::string iso_utc_now_() const;
-  int find_recent_positive_(uint32_t window_ms);
+  int find_recent_wake_(uint32_t window_ms);
+  static bool is_wake_label_(uint8_t label) {
+    return label == LABEL_POSITIVE || label == LABEL_SESSION_FALSE_WAKE;
+  }
   void free_clip_(Clip &clip);
   std::string trainer_base_() const;
   static std::string trainer_base_of_(const std::string &url);
   std::string upload_url_() const;
   void poll_session_();
+  void post_stop_session_();
+  void publish_session_();
+  void queue_status_(const char *status);
   void apply_session_json_(const char *json, size_t len);
   void background_tick_();
   const char *speaker_slug_(uint8_t index) const;
@@ -216,8 +226,7 @@ class OlsenWakeCapture : public Component {
   std::atomic<bool> hold_uploads_{false};
 
   std::string last_detected_word_;
-  uint32_t last_positive_ms_{0};
-  uint32_t last_positive_id_{0};
+  uint32_t last_wake_id_{0};
 
   StoredSettings settings_{};
   ESPPreferenceObject pref_;
@@ -244,6 +253,8 @@ class OlsenWakeCapture : public Component {
   std::string default_url_;
   std::string fallback_url_;
   text_sensor::TextSensor *status_sensor_{nullptr};
+  text_sensor::TextSensor *session_sensor_{nullptr};
+  const char *session_published_{nullptr};
 
   std::string status_{"idle"};
   std::string upload_status_;
@@ -279,6 +290,9 @@ class OlsenWakeCapture : public Component {
   uint32_t background_interval_s_{20};
   uint32_t last_background_ms_{0};
   uint32_t last_poll_ms_{0};
+  // Last answered poll (guarded by clip_mutex_). A session shown for longer than this without one is not trusted.
+  uint32_t last_poll_ok_ms_{0};
+  std::atomic<bool> stop_session_requested_{false};
   bool session_record_pending_{false};
   bool session_background_pending_{false};
 };
