@@ -19,8 +19,12 @@ namespace olsen_wake_capture {
 static const char *const TAG = "olsen_wake_capture";
 
 static const char *const SPEAKERS[] = {"Mike", "Donna", "Unspecified"};
-static const char *const LABELS[] = {"positive", "false_wake", "rejected_positive", "negative", "prompted"};
+static const char *const LABELS[] = {"positive", "false_wake", "rejected_positive", "negative", "prompted",
+                                     "session_false_wake"};
 static const char *const SPEAKER_SLUGS[] = {"mike", "donna", "unknown"};
+
+// With no answered poll for this long, the last known session is no longer shown as running.
+static constexpr uint32_t SESSION_STALE_MS = 60000;
 
 // ---------------------------------------------------------------- WAV header
 static void write_wav_header(uint8_t *hdr, uint32_t pcm_bytes) {
@@ -238,6 +242,39 @@ void OlsenWakeCapture::loop() {
       xSemaphoreGive(this->clip_mutex_);
     this->publish_status_(st);
   }
+
+  this->publish_session_();
+}
+
+void OlsenWakeCapture::publish_session_() {
+  if (this->session_sensor_ == nullptr)
+    return;
+  const char *state = "None";
+  // The device only asks the trainer about sessions while Training Mode is on.
+  if (this->training()) {
+    if (this->clip_mutex_ != nullptr)
+      xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
+    if (this->session_active_) {
+      if (millis() - this->last_poll_ok_ms_ > SESSION_STALE_MS) {
+        state = "Trainer not answering";
+      } else if (strcmp(this->session_mode_, "prompted") == 0) {
+        state = "Saying Hey Jarvis";
+      } else if (strcmp(this->session_mode_, "background") == 0) {
+        state = "Room sound";
+      } else if (strcmp(this->session_mode_, "false_wake") == 0) {
+        state = "Catching false wakes";
+      } else {
+        state = "Natural wakes";
+      }
+    }
+    if (this->clip_mutex_ != nullptr)
+      xSemaphoreGive(this->clip_mutex_);
+  }
+  // String literals: comparing the text keeps this independent of literal merging.
+  if (this->session_published_ != nullptr && strcmp(this->session_published_, state) == 0)
+    return;
+  this->session_published_ = state;
+  this->session_sensor_->publish_state(state);
 }
 
 void OlsenWakeCapture::dump_config() {
@@ -330,12 +367,12 @@ void OlsenWakeCapture::on_wake_word_verified() {
     return;
   if (this->clip_mutex_ != nullptr)
     xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
-  int idx = this->find_recent_positive_(8000);
+  int idx = this->find_recent_wake_(8000);
   if (idx >= 0)
     this->clips_[idx].ha_verdict = HA_ACCEPTED;
   if (this->clip_mutex_ != nullptr)
     xSemaphoreGive(this->clip_mutex_);
-  if (idx < 0 && this->pending_ && this->pending_label_ == LABEL_POSITIVE)
+  if (idx < 0 && this->pending_ && is_wake_label_(this->pending_label_))
     this->pending_verdict_ = HA_ACCEPTED;
 }
 
@@ -345,7 +382,7 @@ void OlsenWakeCapture::on_wake_word_detected(const std::string &wake_word) {
     return;
   uint8_t label = LABEL_POSITIVE;
   if (this->session_active_ && strcmp(this->session_mode_, "false_wake") == 0)
-    label = LABEL_FALSE_WAKE;
+    label = LABEL_SESSION_FALSE_WAKE;
   ESP_LOGI(TAG, "Wake word '%s' detected in training mode; capturing %s clip", wake_word.c_str(),
            this->label_name_(label));
   this->schedule_capture_(label, "wake_word", wake_word);
@@ -358,7 +395,14 @@ void OlsenWakeCapture::on_wake_word_rejected() {
   // instead of storing a second copy.
   if (this->clip_mutex_ != nullptr)
     xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
-  int idx = this->find_recent_positive_(4000);
+  int idx = this->find_recent_wake_(4000);
+  if (idx >= 0 && this->clips_[idx].label == LABEL_SESSION_FALSE_WAKE) {
+    // Already filed as a session false wake: only add HA's verdict (it goes out with the clip).
+    this->clips_[idx].ha_verdict = HA_REJECTED;
+    if (this->clip_mutex_ != nullptr)
+      xSemaphoreGive(this->clip_mutex_);
+    return;
+  }
   if (idx >= 0) {
     this->clips_[idx].label = LABEL_REJECTED_POSITIVE;
     this->clips_[idx].ha_verdict = HA_REJECTED;
@@ -373,8 +417,9 @@ void OlsenWakeCapture::on_wake_word_rejected() {
   if (this->clip_mutex_ != nullptr)
     xSemaphoreGive(this->clip_mutex_);
 
-  if (this->pending_ && this->pending_label_ == LABEL_POSITIVE) {
-    this->pending_label_ = LABEL_REJECTED_POSITIVE;
+  if (this->pending_ && is_wake_label_(this->pending_label_)) {
+    if (this->pending_label_ == LABEL_POSITIVE)
+      this->pending_label_ = LABEL_REJECTED_POSITIVE;
     this->pending_verdict_ = HA_REJECTED;
     return;
   }
@@ -392,11 +437,11 @@ void OlsenWakeCapture::capture_background() {
   this->snapshot_(LABEL_NEGATIVE, "manual", this->default_word_);
 }
 
-int OlsenWakeCapture::find_recent_positive_(uint32_t window_ms) {
+int OlsenWakeCapture::find_recent_wake_(uint32_t window_ms) {
   // caller holds clip mutex
   for (uint8_t i = 0; i < OLSEN_MAX_CLIPS; i++) {
     Clip &c = this->clips_[i];
-    if (c.used && c.id == this->last_positive_id_ && c.label == LABEL_POSITIVE &&
+    if (c.used && c.id == this->last_wake_id_ && is_wake_label_(c.label) &&
         (millis() - c.captured_ms) <= window_ms) {
       return i;
     }
@@ -492,10 +537,8 @@ void OlsenWakeCapture::snapshot_(uint8_t label, const char *trigger, const std::
   c.captured_ms = millis();
   c.score = score;
   c.ha_verdict = ha_verdict;
-  if (label == LABEL_POSITIVE) {
-    this->last_positive_id_ = c.id;
-    this->last_positive_ms_ = c.captured_ms;
-  }
+  if (is_wake_label_(label))
+    this->last_wake_id_ = c.id;
   this->clips_captured_total_++;
 
   if (this->clip_mutex_ != nullptr)
@@ -578,6 +621,12 @@ void OlsenWakeCapture::retry_uploads() {
     xTaskNotifyGive(this->upload_task_);
 }
 
+void OlsenWakeCapture::stop_session() {
+  this->stop_session_requested_ = true;
+  if (this->upload_task_ != nullptr)
+    xTaskNotifyGive(this->upload_task_);
+}
+
 const char *OlsenWakeCapture::speaker_name_(uint8_t index) const { return SPEAKERS[index > 2 ? 2 : index]; }
 
 const char *OlsenWakeCapture::speaker_slug_(uint8_t index) const { return SPEAKER_SLUGS[index > 2 ? 2 : index]; }
@@ -600,7 +649,7 @@ void OlsenWakeCapture::set_trainer_token(const std::string &token) {
   this->publish_token_state_();
 }
 
-const char *OlsenWakeCapture::label_name_(uint8_t label) const { return LABELS[label > 4 ? 0 : label]; }
+const char *OlsenWakeCapture::label_name_(uint8_t label) const { return LABELS[label > 5 ? 0 : label]; }
 
 std::string OlsenWakeCapture::iso_utc_now_() const {
   time_t now = ::time(nullptr);
@@ -629,6 +678,16 @@ void OlsenWakeCapture::publish_status_(const std::string &status) {
 }
 
 
+// The upload task must not touch the API. Hand the text to loop().
+void OlsenWakeCapture::queue_status_(const char *status) {
+  if (this->clip_mutex_ != nullptr)
+    xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
+  this->upload_status_ = status;
+  this->upload_status_pending_ = true;
+  if (this->clip_mutex_ != nullptr)
+    xSemaphoreGive(this->clip_mutex_);
+}
+
 // ---------------------------------------------------------------- upload
 void OlsenWakeCapture::upload_task_trampoline_(void *arg) {
   static_cast<OlsenWakeCapture *>(arg)->upload_loop_();
@@ -643,6 +702,8 @@ void OlsenWakeCapture::start_upload_task_() {
 void OlsenWakeCapture::upload_loop_() {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
+    if (this->stop_session_requested_.exchange(false))
+      this->post_stop_session_();
     this->poll_session_();
     this->background_tick_();
     if (this->settings_.url[0] == '\0')
@@ -690,13 +751,7 @@ void OlsenWakeCapture::upload_loop_() {
 
       char buf[80];
       snprintf(buf, sizeof(buf), ok ? "uploaded clip #%u" : "upload failed clip #%u", (unsigned) id);
-      // The upload task must not touch the API. Hand the text to loop().
-      if (this->clip_mutex_ != nullptr)
-        xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
-      this->upload_status_ = buf;
-      this->upload_status_pending_ = true;
-      if (this->clip_mutex_ != nullptr)
-        xSemaphoreGive(this->clip_mutex_);
+      this->queue_status_(buf);
     }
   }
 }
@@ -746,6 +801,11 @@ bool OlsenWakeCapture::post_clip_to_(Clip &clip, const std::string &post_url) {
     case LABEL_FALSE_WAKE:
       label = "false_wake";
       event = "ha_rejected";
+      break;
+    case LABEL_SESSION_FALSE_WAKE:
+      // Its own event: "ha_rejected" means Home Assistant really refused the wake (X-HA-Verdict says which).
+      label = "false_wake";
+      event = "session_false_wake";
       break;
     case LABEL_REJECTED_POSITIVE:
       // Device fired, HA rejected. Leave unlabeled for review.
@@ -920,6 +980,7 @@ void OlsenWakeCapture::apply_session_json_(const char *json, size_t len) {
 
   if (this->clip_mutex_ != nullptr)
     xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
+  this->last_poll_ok_ms_ = millis();
   this->session_active_ = active;
   strlcpy(this->session_mode_, mode, sizeof(this->session_mode_));
   strlcpy(this->session_id_, sid, sizeof(this->session_id_));
@@ -986,6 +1047,41 @@ void OlsenWakeCapture::poll_session_() {
   (void) content_length;
   esp_http_client_close(client);
   esp_http_client_cleanup(client);
+}
+
+void OlsenWakeCapture::post_stop_session_() {
+  if (this->settings_.url[0] == '\0') {
+    this->queue_status_("no trainer address; session not stopped");
+    return;
+  }
+  std::string device = App.get_name().str();
+  std::string url = this->trainer_base_() + "/api/v1/devices/" + device + "/session/stop";
+  esp_http_client_config_t cfg = {};
+  cfg.url = url.c_str();
+  cfg.method = HTTP_METHOD_POST;
+  cfg.timeout_ms = 4000;
+  esp_http_client_handle_t client = esp_http_client_init(&cfg);
+  if (client == nullptr) {
+    this->queue_status_("could not stop the session");
+    return;
+  }
+  if (this->settings_.token[0] != '\0')
+    esp_http_client_set_header(client, "X-Trainer-Token", this->settings_.token);
+  esp_http_client_set_post_field(client, "", 0);
+  esp_err_t err = esp_http_client_perform(client);
+  int status = esp_http_client_get_status_code(client);
+  esp_http_client_cleanup(client);
+  ESP_LOGI(TAG, "Stop session -> err=%s status=%d", esp_err_to_name(err), status);
+  if (err != ESP_OK) {
+    this->queue_status_("trainer not answering; session not stopped");
+  } else if (status == 200) {
+    this->queue_status_("session stopped");
+    this->last_poll_ms_ = 0;  // ask again right away, so the sensor follows
+  } else if (status == 404 || status == 405) {
+    this->queue_status_("update the trainer to stop sessions from here");
+  } else {
+    this->queue_status_("trainer refused; session not stopped");
+  }
 }
 
 // ---------------------------------------------------------------- web page
