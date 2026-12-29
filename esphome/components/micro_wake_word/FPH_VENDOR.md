@@ -1,7 +1,7 @@
 # Vendored micro_wake_word — FutureProofHomes
 
 This directory is a **byte-identical copy of upstream ESPHome's `micro_wake_word` component**,
-pinned to the exact version in `requirements.txt` (currently **2026.12.2**), **except for one
+pinned to the exact version in `requirements.txt` (currently **2026.12.3**), **except for one
 addition**: the high-water register, every line of which is marked with `// FPH:`.
 
 ## The one diff
@@ -44,3 +44,5 @@ exactly the FPH-marked lines above (diff taken against the 2026.10.2 wheel). Not
 
 2026-12-26: re-checked against the ESPHome 2026.12.2 wheel (the version this fork builds with). The non-marked code
 is byte-identical to the built-in, including 2026.12's wake word audio; only the marked lines above differ.
+
+2026-12-28: ESPHome 2026.12.3 does not change this component (wheel diff against 2026.12.2 is empty).

@@ -1,7 +1,7 @@
 # Vendored voice_assistant — FutureProofHomes
 
 This directory is a **byte-identical copy of upstream ESPHome's `voice_assistant` component**,
-pinned to the exact version in `requirements.txt` (currently **2026.12.2**), **except for one
+pinned to the exact version in `requirements.txt` (currently **2026.12.3**), **except for one
 addition**, marked with `// FPH:`.
 
 ## The one diff
@@ -72,3 +72,7 @@ these OLSEN lines (`git diff` against the pre-copy state shows them), and re-che
 
 2026-12-26: re-checked against the ESPHome 2026.12.2 wheel (the version this fork builds with). The non-marked code
 is byte-identical to the built-in, including 2026.12's wake word audio; only the marked lines above differ.
+
+2026-12-28: ESPHome 2026.12.3 does not change this component (wheel diff against 2026.12.2 is empty).
+Also ported ahead of its release: esphome#24697 (tell Home Assistant when a stop lands while the microphone is
+shutting down), marked `OLSEN` in `request_stop()`. Drop the marker once the pinned ESPHome contains it.

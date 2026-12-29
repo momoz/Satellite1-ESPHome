@@ -109,6 +109,15 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## Next build (queued 2026-12-28, not versioned, not flashed)
+
+- **ESPHome 2026.12.3** (`~/esphome-venv-2026.12.3`; the 2026.12.2 venv stays for rollback builds). It touches none of our ten vendored components. What reaches the Sat1: Wi-Fi roaming compares against the stronger reading of the current access point, and the time zone from HA is applied before the time.
+- **Stop during "thinking"** (port of esphome#24697, not in 2026.12.3): a stop that lands while the microphone is shutting down now also tells Home Assistant to drop the request.
+- Test compile OK (flash 52.1%, RAM 42.4%, no new warnings). Not run on a device yet.
+- **Upstream check 2026-12-28:** FPH develop/main/staging 0 behind, XMOS v1.2.0 still the latest. FPH PRs #646 and #662 (ESPHome 2026.12 support) cover what this fork already has. Nick's `wake_word_audio` was rebased (079edc1); its only new commit deletes two temp files. Voice PE dev #678/#682/#684 are for its own flash and XMOS chip.
+- **Waiting:** esphome#24742 (mixer and speaker_source retry after running out of memory) merged to ESPHome dev today; take it with the release that carries it. FPH issue #540 (wake word dead after Home Assistant drops mid-request, refused as a second client) is still in our `client_subscription()`; a community patch exists (wizodd-tech d24ffba), not taken.
+- Also queued: a distinct event name for session false wakes; a "Training session" sensor and "Stop session" button in HA.
+
 ## moDev-2026.12.26-1 (2026-12-26, built from b3b3490, flashed on all five Sat1s 8:39 PM (office) and 8:41-8:45 PM ET, feed published)
 
 - **Synced with FPH `develop`** 07956f3 (PR #618, ESPHome 2026.11 audio DACs). Already covered by our 2026.12 port, so the merge keeps ours; `olsen/integration` is now 0 behind FPH develop/main/staging. FPH's `feature/web_ui_v2` has had nothing new since 2026-11-17 and is fully in.
