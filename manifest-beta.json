@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.26-1",
+  "version": "moDev-2026.12.28-1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.26-1.ota.bin",
-        "md5": "10ae15e4d06af2d37a332ab5edeae135",
-        "sha256": "cedfc5c4bd33a488cb0950b2d7fa086661ac03505f00176f7f4ba3c8203d7408",
-        "summary": "Synced with FPH develop; Wake Mic Gain and Voice Mic Gain settings; Sendspin PSRAM stacks",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.28-1.ota.bin",
+        "md5": "b41e8df2a3f72a2dfca924d0c59f60bd",
+        "sha256": "d0faedf287d3887abf47247fa98529cda8e09798e1bcdc1ac58dffb1eefe05bd",
+        "summary": "ESPHome 2026.12.3, a Training Session sensor and Stop Session button, and a steadier stop while the speaker is thinking.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
