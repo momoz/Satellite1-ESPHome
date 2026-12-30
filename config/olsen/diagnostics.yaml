@@ -1,11 +1,22 @@
-# Olsen diagnostics overlay: Uptime and Reset Reason in Home Assistant, so a surprise reboot can be
-# explained from HA without signing in to the web UI. Both are diagnostic entities.
+# Olsen diagnostics overlay: Uptime, Reset Reason and lowest free memory in Home Assistant, so a surprise reboot can be
+# explained from HA without signing in to the web UI. All are diagnostic entities.
 sensor:
   - platform: uptime
     id: olsen_uptime
     name: "Uptime"
     entity_category: diagnostic
     update_interval: 60s
+  # The least internal memory that was ever free since the last restart. Playback rejection
+  # (playback-rejection.yaml) loads a second stop model; ESPHome's target is 20 kB or more here.
+  - platform: template
+    id: olsen_min_free_internal
+    name: "Lowest Free Internal Memory"
+    icon: mdi:memory
+    entity_category: diagnostic
+    unit_of_measurement: kB
+    accuracy_decimals: 1
+    update_interval: 60s
+    lambda: return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1000.0f;
 
 text_sensor:
   - platform: template

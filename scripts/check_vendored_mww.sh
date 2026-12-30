@@ -33,6 +33,20 @@ fi
 echo "Vendored: $VENDORED"
 echo "Upstream: $UPSTREAM ($(grep -i '^esphome==' requirements.txt))"
 
+# OLSEN: the copy also carries a backport of esphome#24359. Compare with "upstream plus that patch".
+OLSEN_PATCH="esphome/patches/micro_wake_word-playback-rejection.patch"
+if [ -f "$OLSEN_PATCH" ]; then
+    patched=$(mktemp -d)
+    trap 'rm -rf "$patched"' EXIT
+    cp -R "$UPSTREAM/." "$patched/"
+    if ! patch -s -p1 -d "$patched" < "$OLSEN_PATCH"; then
+        echo "FAIL: $OLSEN_PATCH does not apply to this ESPHome (is the change in the release now?)" >&2
+        exit 1
+    fi
+    UPSTREAM="$patched"
+    echo "Plus:     $OLSEN_PATCH"
+fi
+
 fail=0
 
 # ---- 1 & 2: the diff may only ADD FPH-marked (or blank) lines ------------------------------

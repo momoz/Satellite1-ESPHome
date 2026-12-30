@@ -1,0 +1,42 @@
+# OLSEN: ignore the "stop" wake word when it comes from this device's own voice.
+# Backport of ESPHome #24359 (merged 2026-12-30, not in a release yet); see OLSEN-FORK.md.
+#
+# The loopback speaker sits between the mixer and the I2S speaker and keeps a copy of what was
+# played, placed on the clock by the I2S driver's played-frame timestamps. A second copy of the stop
+# model listens to that copy. A "stop" from the microphone is dropped only when the same word was
+# just played, so a person saying "stop" still works. Runs only while the stop word is armed.
+#
+# To turn it off: remove this file from the packages in satellite1-training.yaml.
+external_components:
+  - source:
+      type: local
+      path: ../../esphome/components
+    components:
+      - loopback
+
+speaker:
+  - platform: loopback
+    id: loopback_speaker
+    output_speaker: i2s_audio_speaker
+    sample_rate: 48000
+    task_stack_in_psram: true
+    # The speaker's volume and mute are the music's; announcements have their own level.
+    follow_output_volume: false
+    microphone:
+      id: playback_mic
+  - id: !extend mixing_speaker
+    output_speaker: loopback_speaker
+
+microphone:
+  - platform: resampler
+    id: playback_mic_16k
+    microphone: playback_mic
+    sample_rate: 16000
+
+micro_wake_word:
+  # The loopback task runs on core 1. On one core the two compete and playback audio gets lost.
+  task_core: 0
+  playback_rejection:
+    microphone: playback_mic_16k
+    model: stop
+    window: 250ms
