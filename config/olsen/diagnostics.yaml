@@ -17,6 +17,48 @@ sensor:
     accuracy_decimals: 1
     update_interval: 60s
     lambda: return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1000.0f;
+  # When that lowest point was reached, in seconds since the restart: tells a start-up dip from one
+  # caused by a reply, music or an upload.
+  - platform: template
+    id: olsen_min_free_at
+    name: "Lowest Free Internal Memory At"
+    icon: mdi:timer-outline
+    entity_category: diagnostic
+    unit_of_measurement: s
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: olsen_free_internal
+    name: "Free Internal Memory"
+    icon: mdi:memory
+    entity_category: diagnostic
+    unit_of_measurement: kB
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1000.0f;
+  # A request for more than this in one piece fails, however much is free in total.
+  - platform: template
+    id: olsen_largest_internal
+    name: "Largest Free Internal Block"
+    icon: mdi:memory
+    entity_category: diagnostic
+    unit_of_measurement: kB
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1000.0f;
+
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          // The heap keeps the lowest value itself; only the time it moved is noted here.
+          static size_t lowest = SIZE_MAX;
+          const size_t now = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+          if (now >= lowest)
+            return;
+          lowest = now;
+          id(olsen_min_free_internal).publish_state(now / 1000.0f);
+          id(olsen_min_free_at).publish_state(millis_64() / 1000);
 
 text_sensor:
   - platform: template
