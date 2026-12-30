@@ -126,7 +126,7 @@ Free internal memory on the office Sat1 (kB, read every 5 s):
 | Announcement over other audio | 47 | 74 |
 | Largest free block | 24 to 31 | 47 |
 
-- **Open: the start-up dip.** Lowest Free Internal Memory is 8 to 11 kB on all five, reached 2 to 9 s after a restart, with or without the savings. The figure adds up each memory region's own lowest point, so it can read lower than the real total ever was. Cause not found. Nothing crashed in eight restarts.
+- **Open: the start-up dip.** Lowest Free Internal Memory is 8 to 11 kB on all five, reached 2 to 9 s after a restart, with or without the savings. The figure adds up each memory region's own lowest point, so it can read lower than the real total ever was. Cause not found. Nothing crashed in seven restarts.
 - Checked on the office: "stop" in an announcement at volume 70 and 90 and over other audio does not stop it; Mike's "stop" ends an announcement and a reply; a spoken wake; clips reach the Trainer. The other four: version, settings and memory in HA only.
 - Not checked: real music under an announcement, and a Wi-Fi drop.
 - OTA sha256 `ebe98b95f7bb3cd2d9a586418af16cc309d23613675a9dd731e8e7adab801f9c` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.30-3-63614fa.ota.bin`). Rollback: 12.28-1 (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.28-1-0dda708.ota.bin`).
