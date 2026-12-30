@@ -109,7 +109,16 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
-## moDev-2026.12.30-1 (built 2026-12-30 from 27b5a25, NOT flashed, feed not published)
+## Memory audit: moDev-2026.12.30-2 and -3 (built 2026-12-30, NOT flashed)
+
+Branch `olsen/memory-audit`, on top of `olsen/playback-rejection`.
+- **Why:** on 12.30-1 the office reached 7.8 kB lowest free internal memory in the first minute after the flash, before the first announcement. Four announcements (two at volume 70 without and with "stop", one Mike interrupted, one at 90 with "stop") did not lower it. There is no figure for 12.28-1, which has no sensor.
+- **12.30-2** (f9625ab): measuring only. Adds Free Internal Memory, Largest Free Internal Block and Lowest Free Internal Memory At (seconds since the restart).
+- **12.30-3** (63614fa): 12.30-2 plus the savings in `config/olsen/memory.yaml`: Bluetooth controller code in flash (static RAM 144,971 to 129,515 bytes; flash 52.2% to 53.3%), mixer and resampler stacks in PSRAM (4 kB + 2 x 3 kB while audio runs), the clip upload task's 8 kB stack in PSRAM. Also no `ble.enable` on a Wi-Fi drop (FPH #543); Bluetooth setup still opens without saved Wi-Fi details and after 90 s offline.
+- Later options, each with a cost: Wi-Fi code out of fast memory (Espressif: more than 10 kB and 17 kB, slower Wi-Fi), 10 instead of 16 Wi-Fi receive buffers (about 9.6 kB), wake word task stack in PSRAM (4 kB, may slow detection), 32 kB data cache instead of 64 kB (slower everywhere).
+- Draft questions for FPH: `.work/fph-memory-question.md` (not posted).
+
+## moDev-2026.12.30-1 (built 2026-12-30 from 27b5a25, office Sat1 only at 8:45 AM ET, feed not published)
 
 Branch `olsen/playback-rejection`, not merged into `olsen/integration` until it has passed on a speaker.
 - **The stop word ignores this speaker's own voice.** Backport of esphome#24359, merged to ESPHome dev on 2026-12-30 and in no release yet. A `loopback` speaker between the mixer and the I2S speaker keeps a copy of what was played, and a second stop model listens to it. A "stop" from the microphone is dropped only when the same word was just played (250 ms window). Runs only while the stop word is armed. All settings are in `config/olsen/playback-rejection.yaml`; remove its line from `satellite1-training.yaml` to turn it off.
