@@ -109,6 +109,40 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.30-3 (2026-12-30, built from 63614fa, flashed on all five Sat1s 9:03 AM (office), 9:08 AM (kitchen) and 9:10 AM ET, feed published)
+
+Everything in 12.30-1 (the stop word ignores the speaker's own voice) and 12.30-2 (memory sensors), plus less internal memory in use. Settings are in `config/olsen/memory.yaml`.
+- **Bluetooth controller code in flash** (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`): static RAM 144,971 to 129,515 bytes, flash 52.2% to 53.3%.
+- **Mixer, resampler and clip upload stacks in PSRAM.** The Voice PE does the same with its mixer.
+- **No `ble.enable` on a Wi-Fi drop** (FPH #543). Bluetooth setup still opens without saved Wi-Fi details and after 90 s offline.
+- **New HA sensors:** Free Internal Memory, Largest Free Internal Block, Lowest Free Internal Memory and Lowest Free Internal Memory At (seconds since the restart).
+
+Free internal memory on the office Sat1 (kB, read every 5 s):
+
+| | 12.30-2 | 12.30-3 |
+|---|---|---|
+| Idle after a restart | 84 | 107 |
+| During an announcement | 60 | 87 |
+| Announcement over other audio | 47 | 74 |
+| Largest free block | 24 to 31 | 47 |
+
+- **Open: the start-up dip.** Lowest Free Internal Memory is 8 to 11 kB on all five, reached 2 to 9 s after a restart, with or without the savings. The figure adds up each memory region's own lowest point, so it can read lower than the real total ever was. Cause not found. Nothing crashed in eight restarts.
+- Checked on the office: "stop" in an announcement at volume 70 and 90 and over other audio does not stop it; Mike's "stop" ends an announcement and a reply; a spoken wake; clips reach the Trainer. The other four: version, settings and memory in HA only.
+- Not checked: real music under an announcement, and a Wi-Fi drop.
+- OTA sha256 `ebe98b95f7bb3cd2d9a586418af16cc309d23613675a9dd731e8e7adab801f9c` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.30-3-63614fa.ota.bin`). Rollback: 12.28-1 (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.28-1-0dda708.ota.bin`).
+- If more is needed later, each has a cost: Wi-Fi code out of fast memory (Espressif: more than 10 kB and 17 kB, slower Wi-Fi), 10 instead of 16 Wi-Fi receive buffers (about 9.6 kB), wake word task stack in PSRAM (4 kB, may slow detection).
+
+## moDev-2026.12.30-1 (built 2026-12-30 from 27b5a25, office Sat1 only at 8:45 AM ET, feed not published)
+
+Replaced by 12.30-3 the same morning.
+- **The stop word ignores this speaker's own voice.** Backport of esphome#24359, merged to ESPHome dev on 2026-12-30 and in no release yet. A `loopback` speaker between the mixer and the I2S speaker keeps a copy of what was played, and a second stop model listens to it. A "stop" from the microphone is dropped only when the same word was just played (250 ms window). Runs only while the stop word is armed. All settings are in `config/olsen/playback-rejection.yaml`; remove its line from `satellite1-training.yaml` to turn it off.
+- **Two changes for the Satellite1** (`esphome/components/loopback/OLSEN_VENDOR.md`): a larger history for 32 bit audio, and announcements stay in the comparison when the music is muted or at 0.
+- **Lowest Free Internal Memory** sensor in HA (diagnostic). ESPHome's target with this feature is 20 kB or more.
+- Checked on the Mac: 41 C++ tests on the 2026.12.3 tree (the upstream tests plus one for the volume option). Not checked: anything on a speaker.
+- To test on one speaker first: lowest free memory after several replies, announcements that say "stop" at normal and high volume, a person saying "stop" during a reply, music with an announcement over it, the log for "Missed ... playback reference blocks".
+- Built with `~/esphome-venv-2026.12.3` (flash 52.2%, RAM 42.4%). OTA sha256 `d57e40ff83c3e2d7d16cb7f7c9547f8a3245025a566c8991b07e8a8cafa6ad13` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.30-1-27b5a25.ota.bin`). Rollback: 12.28-1 (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.28-1-0dda708.ota.bin`).
+- **Waiting:** when an ESPHome release carries #24359, drop the backport patch and re-sync `micro_wake_word`.
+
 ## moDev-2026.12.28-1 (2026-12-28, built from 0dda708, flashed on all five Sat1s 10:42 PM (office) and 10:43-10:46 PM ET, feed published)
 
 - **ESPHome 2026.12.3** (`~/esphome-venv-2026.12.3`; the 2026.12.2 venv stays for rollback builds). It touches none of our ten vendored components. What reaches the Sat1: Wi-Fi roaming compares against the stronger reading of the current access point, and the time zone from HA is applied before the time.

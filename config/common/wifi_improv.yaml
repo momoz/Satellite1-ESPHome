@@ -34,7 +34,9 @@ wifi:
   on_disconnect:
     - script.execute: control_leds
     - script.execute: set_wifi_connection_str
-    - ble.enable:
+    # OLSEN: no ble.enable here. It started Bluetooth on every short Wi-Fi drop, when internal memory
+    # is at its lowest, which crashes the speaker (FPH #543). The network controller still opens
+    # Bluetooth setup without saved Wi-Fi details, and after 90 s offline.
 
 # The DNS half of the web onboarding path: while the AP above is up, every DNS name resolves to the
 # device, and the OS connectivity probes (/hotspot-detect.html, /generate_204 and friends) reach the

@@ -46,3 +46,8 @@ exactly the FPH-marked lines above (diff taken against the 2026.10.2 wheel). Not
 is byte-identical to the built-in, including 2026.12's wake word audio; only the marked lines above differ.
 
 2026-12-28: ESPHome 2026.12.3 does not change this component (wheel diff against 2026.12.2 is empty).
+
+2026-12-30: also carries a backport of esphome#24359 (`playback_rejection:`), merged upstream today and not in a release.
+Its lines are not FPH-marked: they live in `esphome/patches/micro_wake_word-playback-rejection.patch`, which
+`scripts/check_vendored_mww.sh` applies to the pinned upstream before comparing. When a release has the change, delete
+that patch and re-sync as above.
