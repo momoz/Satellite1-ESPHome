@@ -1,0 +1,17 @@
+# Olsen memory overlay: moves work that does not need the ESP32's scarce internal memory out of it.
+# Measured with the sensors in diagnostics.yaml; see OLSEN-FORK.md.
+esp32:
+  framework:
+    sdkconfig_options:
+      # Bluetooth is only used to give a new speaker its Wi-Fi details, but its code sat in internal
+      # memory all the time (16 kB in the link map). Espressif: saves over 20 kB, slower Bluetooth.
+      CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY: "y"
+
+# The audio tasks' stacks go to PSRAM. The Voice PE does the same with its mixer.
+speaker:
+  - id: !extend mixing_speaker
+    task_stack_in_psram: true
+  - id: !extend announcement_resampling_speaker
+    task_stack_in_psram: true
+  - id: !extend media_resampling_speaker
+    task_stack_in_psram: true

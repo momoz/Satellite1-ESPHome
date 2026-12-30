@@ -7,6 +7,7 @@
 
 #include <esp_http_client.h>
 #include <esp_system.h>
+#include <freertos/idf_additions.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -696,7 +697,11 @@ void OlsenWakeCapture::upload_task_trampoline_(void *arg) {
 void OlsenWakeCapture::start_upload_task_() {
   if (this->upload_task_ != nullptr)
     return;
-  xTaskCreate(OlsenWakeCapture::upload_task_trampoline_, "olsen_upload", 8192, this, 3, &this->upload_task_);
+  // The stack goes to PSRAM: the task lives forever and only waits, reads clips and talks HTTP. It
+  // must not write flash (settings are saved from loop()). Internal memory is the fallback.
+  if (xTaskCreateWithCaps(OlsenWakeCapture::upload_task_trampoline_, "olsen_upload", 8192, this, 3, &this->upload_task_,
+                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+    xTaskCreate(OlsenWakeCapture::upload_task_trampoline_, "olsen_upload", 8192, this, 3, &this->upload_task_);
 }
 
 void OlsenWakeCapture::upload_loop_() {
