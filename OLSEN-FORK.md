@@ -109,6 +109,21 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.31-1 (2026-12-31, built from 04e58ce, flashed on all five Sat1s 1:27 PM (office) and 1:29 PM ET, feed published)
+
+Fixes replies that stayed silent for 15 s to 5 min since 12.30-1. Rework of the playback counting, not a removal: the speaker still ignores its own "stop".
+- **Cause (from the code and `tests/host`, not reproduced on a device):** the vendored I2S driver counted the silence it plays while idle as played audio. The loopback speaker compares written with played bytes, and after 2^31 bytes (93 min of idle) the difference turned positive and huge: no room, so no sound for up to the next 93 min.
+- **Driver:** one record per DMA buffer with its real frames (`played_frames.h`), as ESPHome's own driver does. Silence is never reported; times are moved back over the padding. After a pause or a stall, times can be up to 20 ms early; no frame is lost.
+- **Loopback:** `playback_ledger.h` repairs impossible counts at once, and a full history with nothing played for 1 s no longer blocks. "Missed" lines: one a second at most.
+- **Mixer:** esphome#24742, retry after a failed buffer allocation. The `speaker_source` half does not apply to our copy and is not in.
+- **Memory:** TCP receive window 512000 to 65534 (suspect for the living room's 1.7 kB free on Dec 30, unproven). Web UI switched off on all five in HA: about 8 kB each. It stays off across restarts; turn "Web UI" on when needed.
+- **Flight recorder** (`olsen_diag`, `config/olsen/flight-recorder.yaml`): 256 KB in PSRAM, `/api/diag` and `/api/diag/log` on port 8088 (which must stay on for it). HA sensors "Problems Since Restart" and "Last Problem". No spoken text, addresses, passwords or tokens (`log_filter.h`).
+- **Collector:** launchd job `com.mjolsen.sat1-diag` on Mike's Mac runs `scripts/sat1-diag run 60`; logs in `~/Library/Logs/sat1/<room>/`, 21 days. `scripts/sat1-diag status | problems | tail <room>`.
+- Checked: host tests (`scripts/test-host.sh`); an announcement on the office: 2,304,000 bytes written, 2,304,000 played, 0 missed. The other four: running, memory and counters only.
+- **Open:** a real reply past 93 and 186 min of uptime; real music; the start-up memory dip (8 to 10 kB) is unchanged.
+- Not done: Voice PE's `execute_from_psram` with smaller DMA buffers, Bluetooth events in PSRAM.
+- OTA sha256 `4a426a97188b54826fd23b73566e1f086c7c9c14b05cdeec15bfe754c40e695f` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.31-1-04e58ce.ota.bin`). Rollback: 12.28-1 (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.28-1-0dda708.ota.bin`), not 12.30-x, which has the fault.
+
 ## moDev-2026.12.30-3 (2026-12-30, built from 63614fa, flashed on all five Sat1s 9:03 AM (office), 9:08 AM (kitchen) and 9:10 AM ET, feed published)
 
 Everything in 12.30-1 (the stop word ignores the speaker's own voice) and 12.30-2 (memory sensors), plus less internal memory in use. Settings are in `config/olsen/memory.yaml`.

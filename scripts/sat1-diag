@@ -117,10 +117,10 @@ def main():
                 if dt.date.fromisoformat(f.stem) >= first:
                     found += [f"{line[:19]} {room:15}{line[19:].rstrip()}" for line in f.open()
                               if "Problem " in line or "[COLLECTOR]" in line or "Memory is back" in line]
-        print("\n".join(sorted(found)) or "No problems saved.")
+        print("\n".join(sorted(found, key=lambda x: x[:19])) or "No problems saved.")
     elif cmd == "tail" and len(args) > 1 and args[1] in SPEAKERS:
         lines = [x for f in sorted((ROOT / args[1]).glob("20*.log"))[-2:] for x in f.read_text().splitlines()]
-        print("\n".join(sorted(lines)[-(int(args[2]) if len(args) > 2 else 60):]))
+        print("\n".join(lines[-(int(args[2]) if len(args) > 2 else 60):]))
     else:
         sys.exit(__doc__)
 
