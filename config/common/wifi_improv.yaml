@@ -1,3 +1,19 @@
+# OLSEN: Bluetooth only serves the first Wi-Fi setup, and it takes about 43 kB of internal memory while it runs.
+# ESPHome starts it on every boot unless told not to, just when Wi-Fi, Home Assistant and Sendspin connect.
+esp32_ble:
+  enable_on_boot: false
+
+esphome:
+  on_boot:
+    # After Wi-Fi setup (250) has loaded the saved networks
+    - priority: 200
+      then:
+        - lambda: |-
+            if (!wifi::global_wifi_component->has_sta()) {
+              ESP_LOGI("wifi_setup", "No saved Wi-Fi; starting Bluetooth setup");
+              esp32_ble::global_ble->enable();
+            }
+
 wifi:
   id: wifi_id
   # enable_on_boot: False
@@ -35,8 +51,8 @@ wifi:
     - script.execute: control_leds
     - script.execute: set_wifi_connection_str
     # OLSEN: no ble.enable here. It started Bluetooth on every short Wi-Fi drop, when internal memory
-    # is at its lowest, which crashes the speaker (FPH #543). The network controller still opens
-    # Bluetooth setup without saved Wi-Fi details, and after 90 s offline.
+    # is at its lowest, which crashes the speaker (FPH #543). Without saved Wi-Fi details Bluetooth setup
+    # opens at boot (above). After 90 s offline the setup network (ap, above) opens; Bluetooth does not.
 
 # The DNS half of the web onboarding path: while the AP above is up, every DNS name resolves to the
 # device, and the OS connectivity probes (/hotspot-detect.html, /generate_204 and friends) reach the

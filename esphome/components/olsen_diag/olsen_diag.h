@@ -65,6 +65,7 @@ class OlsenDiag : public Component {
   bool low_{false};
   uint32_t low_since_ms_{0};
   size_t low_min_{0};
+  size_t lowest_{SIZE_MAX};  // of the total, checked every 250 ms
   size_t base_blocks_{0};
   size_t base_used_{0};
 };

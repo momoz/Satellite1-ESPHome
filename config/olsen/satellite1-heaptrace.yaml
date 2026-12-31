@@ -1,0 +1,14 @@
+# Test build: the normal Olsen build plus a record of every internal-memory allocation of the start-up.
+# Office only. Read it with scripts/heap-trace <ip> <elf>. Never publish it to the feed.
+packages:
+  training: !include satellite1-training.yaml
+
+external_components:
+  - source:
+      type: local
+      path: ../../esphome/components
+    components:
+      - olsen_heap_trace
+
+olsen_heap_trace:
+  wake_capture: wake_capture

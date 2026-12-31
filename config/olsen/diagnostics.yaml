@@ -15,8 +15,7 @@ sensor:
     entity_category: diagnostic
     unit_of_measurement: kB
     accuracy_decimals: 1
-    update_interval: 60s
-    lambda: return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1000.0f;
+    update_interval: never  # published by the 250 ms check below
   # When that lowest point was reached, in seconds since the restart: tells a start-up dip from one
   # caused by a reply, music or an upload.
   - platform: template
@@ -51,9 +50,10 @@ interval:
   - interval: 250ms
     then:
       - lambda: |-
-          // The heap keeps the lowest value itself; only the time it moved is noted here.
+          // Not heap_caps_get_minimum_free_size(): it adds up each memory region's own lowest point, reached at
+          // different times. It said 8 kB when the real total never went below 50 kB (allocation trace, 2026-12-31).
           static size_t lowest = SIZE_MAX;
-          const size_t now = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+          const size_t now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
           if (now >= lowest)
             return;
           lowest = now;

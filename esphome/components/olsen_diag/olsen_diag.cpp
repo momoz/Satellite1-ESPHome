@@ -90,7 +90,7 @@ void OlsenDiag::sample_(const char *why) {
                          " played=%" PRIu32 " open=%" PRId32 " resets=%" PRIu32 " missed=%" PRIu32 " blocked_ms=%" PRIu32
                          " run=%d stop=%d restart=%d speaking=%d",
                          why, (unsigned) heap.total_free_bytes, (unsigned) heap.largest_free_block,
-                         (unsigned) heap.minimum_free_bytes, (unsigned) heap.allocated_blocks,
+                         (unsigned) std::min(this->lowest_, heap.total_free_bytes), (unsigned) heap.allocated_blocks,
                          (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM), rssi, s.committed, s.played, s.lead,
                          s.resyncs, s.lost_total, s.blocked_ms, s.output_running, s.output_stopped, s.restart_pending,
                          this->speaking_);
@@ -142,6 +142,7 @@ void OlsenDiag::check_playback_() {
 void OlsenDiag::check_memory_() {
   multi_heap_info_t heap;
   heap_caps_get_info(&heap, INTERNAL);
+  this->lowest_ = std::min(this->lowest_, heap.total_free_bytes);
   if (!this->low_) {
     if (heap.total_free_bytes >= LOW_BYTES) {
       if (!this->speaking_ && heap.total_free_bytes >= OK_BYTES) {
@@ -199,7 +200,7 @@ esp_err_t OlsenDiag::handle_state_(httpd_req_t *req) {
       ",\"problems\":%" PRIu32 ",\"free\":%u,\"largest\":%u,\"lowest\":%u,\"written\":%" PRIu32 ",\"played\":%" PRIu32
       ",\"open\":%" PRId32 ",\"resets\":%" PRIu32 ",\"missed\":%" PRIu32 ",\"blocked_ms\":%" PRIu32 "}",
       self->boot_id_, millis_64(), millis(), head, self->problems_, (unsigned) heap_caps_get_free_size(INTERNAL),
-      (unsigned) heap_caps_get_largest_free_block(INTERNAL), (unsigned) heap_caps_get_minimum_free_size(INTERNAL),
+      (unsigned) heap_caps_get_largest_free_block(INTERNAL), (unsigned) std::min(self->lowest_, heap_caps_get_free_size(INTERNAL)),
       s.committed, s.played, s.lead, s.resyncs, s.lost_total, s.blocked_ms);
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, json, n);
