@@ -109,6 +109,18 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
+## moDev-2026.12.31-2 (2026-12-31, built from e4f4ec1, flashed on office 2:39 PM and the other four 3:20 PM ET, feed published)
+
+Everything in 12.31-1, plus:
+- **Start-up memory dip fixed.** ESPHome starts Bluetooth on every boot by default. It only serves the first Wi-Fi setup, and ran until 5 s after Wi-Fi connected. Now it starts only without saved Wi-Fi (`config/common/wifi_improv.yaml`). Office, allocation trace of the start-up: lowest total free 49.9 kB before, 96.1 kB after. What is left is the update check (about 13 kB).
+- **"Lowest Free Internal Memory" was wrong and is corrected.** `heap_caps_get_minimum_free_size()` adds up each region's own lowest point, reached at different times: it said 7.8 kB when the real total was 49.9 kB. It now samples the real total every 250 ms, so a shorter dip can be missed.
+- **Changed Wi-Fi details:** after about 90 s offline the speaker's own setup network opens. Bluetooth setup does not (true since 12.30; the note in 12.30-3 that it opens after 90 s offline was wrong for this build).
+- **12.31-1 checked on the living room:** 96 min after its first sound an announcement started at once and played in full. The fault's clock starts at the first sound, not at the restart.
+- **Test build:** `config/olsen/satellite1-heaptrace.yaml` records every internal allocation of the start-up; read it with `scripts/heap-trace <ip> <elf>`. Never publish it.
+- **Looked at and not done:** `execute_from_psram` (code already runs from PSRAM here, and our sound queue is 20 ms / 8 kB, shorter than the Voice PE's new one); Bluetooth events in PSRAM (Bluetooth is off in normal use); fewer Wi-Fi buffers (Mike: no).
+- **Office:** "Power on" restart at 3:04 PM again. Adapter or cable suspected.
+- OTA sha256 `2a4b8638ce2297672b739fe77b8fa6c17772c21fabf3f3ca9e3fea85f0bdadc4` (`~/sat1-flash/sat1-olsen-training-moDev-2026.12.31-2-e4f4ec1.ota.bin`, with its .elf). Rollback: 12.31-1.
+
 ## moDev-2026.12.31-1 (2026-12-31, built from 04e58ce, flashed on all five Sat1s 1:27 PM (office) and 1:29 PM ET, feed published)
 
 Fixes replies that stayed silent for 15 s to 5 min since 12.30-1. Rework of the playback counting, not a removal: the speaker still ignores its own "stop".
