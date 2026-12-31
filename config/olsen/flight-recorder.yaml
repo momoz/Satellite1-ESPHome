@@ -1,0 +1,40 @@
+# Olsen flight recorder: names playback and memory problems and keeps the lines around them, for scripts/sat1-diag.
+# Needs playback-rejection.yaml (the loopback speaker) and training-mode.yaml (the web server on port 8088).
+external_components:
+  - source:
+      type: local
+      path: ../../esphome/components
+    components:
+      - olsen_diag
+
+olsen_diag:
+  id: flight_recorder
+  wake_capture: wake_capture
+  loopback: loopback_speaker
+  problems_sensor: olsen_problems
+  last_problem_sensor: olsen_last_problem
+
+sensor:
+  - platform: template
+    id: olsen_problems
+    name: "Problems Since Restart"
+    icon: mdi:alert-circle-outline
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+
+text_sensor:
+  - platform: template
+    id: olsen_last_problem
+    name: "Last Problem"
+    icon: mdi:clipboard-alert-outline
+    entity_category: diagnostic
+    update_interval: never
+
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          id(flight_recorder).set_speaking(
+              id(tts_playing) ||
+              id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING);

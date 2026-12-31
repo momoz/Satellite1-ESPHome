@@ -28,4 +28,5 @@ packages:
   olsen_followup: !include followup-listening.yaml
   olsen_mic_gain: !include mic-gain.yaml
   olsen_playback_rejection: !include playback-rejection.yaml
+  olsen_flight_recorder: !include flight-recorder.yaml
   olsen_memory: !include memory.yaml

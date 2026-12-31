@@ -102,6 +102,10 @@ class OlsenWakeCapture : public Component {
     this->rooms_by_mac_.emplace_back(mac_suffix, room);
   }
   void set_default_word(const std::string &word) { this->default_word_ = word; }
+  /// Another component's GET page on this server. Call before the web server starts (from setup()).
+  void add_route(const char *uri, esp_err_t (*handler)(httpd_req_t *), void *ctx) {
+    this->extra_routes_.push_back({uri, handler, ctx});
+  }
   void set_web_port(uint16_t port) { this->web_port_ = port; }
   void set_clip_ms(uint32_t ms) { this->clip_ms_ = ms; }
   void set_post_roll_ms(uint32_t ms) { this->post_roll_ms_ = ms; }
@@ -231,6 +235,12 @@ class OlsenWakeCapture : public Component {
   StoredSettings settings_{};
   ESPPreferenceObject pref_;
 
+  struct ExtraRoute {
+    const char *uri;
+    esp_err_t (*handler)(httpd_req_t *);
+    void *ctx;
+  };
+  std::vector<ExtraRoute> extra_routes_;
   httpd_handle_t server_{nullptr};
   bool web_started_{false};
   uint32_t last_web_try_ms_{0};

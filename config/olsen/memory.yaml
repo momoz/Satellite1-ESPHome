@@ -6,6 +6,9 @@ esp32:
       # Bluetooth is only used to give a new speaker its Wi-Fi details, but its code sat in internal
       # memory all the time (16 kB in the link map). Espressif: saves over 20 kB, slower Bluetooth.
       CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY: "y"
+      # How much a server may send ahead. ESPHome's fast networking sets 512000; a long reply could then queue
+      # far more than the audio needs. 64 kB is ESPHome's own value without the large one, and FPH's.
+      CONFIG_LWIP_TCP_WND_DEFAULT: "65534"
 
 # The audio tasks' stacks go to PSRAM. The Voice PE does the same with its mixer.
 speaker:

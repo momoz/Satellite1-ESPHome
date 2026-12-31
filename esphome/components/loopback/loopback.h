@@ -2,6 +2,8 @@
 
 #ifdef USE_ESP32
 
+#include "playback_ledger.h"  // OLSEN
+
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
@@ -33,6 +35,19 @@ class LoopbackMicrophone final : public microphone::Microphone {
 
  protected:
   std::atomic<unsigned> listeners_{};
+};
+
+/// OLSEN: what the flight recorder (olsen_diag) reads.
+struct LoopbackStats {
+  uint32_t committed;
+  uint32_t played;
+  int32_t lead;
+  uint32_t resyncs;
+  uint32_t lost_total;
+  uint32_t blocked_ms;  // how long the current write has been refused, 0 = not refused
+  bool restart_pending;
+  bool output_running;
+  bool output_stopped;
 };
 
 class LoopbackSpeaker : public Component, public speaker::Speaker {
@@ -70,6 +85,8 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   void set_follow_output_volume(bool follow) { this->follow_output_volume_ = follow; }  // OLSEN
   void set_task_stack_in_psram(bool task_stack_in_psram) { this->task_stack_in_psram_ = task_stack_in_psram; }
 
+  LoopbackStats get_stats();  // OLSEN
+
  protected:
   bool has_unplayed_audio() const override { return !this->output_->is_played_out() && !this->output_->is_stopped(); }
   struct Played {
@@ -102,8 +119,13 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   RAMUniquePtr<uint8_t[]> played_storage_;
   StaticQueue_t played_queue_buffer_;
   QueueHandle_t played_queue_{};
-  uint32_t committed_{};
-  uint32_t played_{};
+  // OLSEN: committed_ and played_ upstream
+  PlaybackLedger ledger_;
+  uint32_t last_progress_ms_{};  // OLSEN: last time the output reported or accepted audio
+  uint32_t blocked_since_ms_{};  // OLSEN: since when the history refuses writes, 0 = it does not
+  uint32_t lost_total_{};        // OLSEN
+  uint32_t last_lost_log_ms_{};  // OLSEN
+  uint32_t reported_resyncs_{};  // OLSEN
   std::atomic<uint8_t> restart_pending_{};
   uint8_t width_{};
   uint8_t channels_{};

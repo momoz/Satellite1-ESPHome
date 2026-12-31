@@ -1213,7 +1213,7 @@ void OlsenWakeCapture::start_web_() {
   static const uint16_t ctrl_ports[] = {32769, 32770, 32771, 32766};
   config.ctrl_port = ctrl_ports[this->web_try_count_ % 4];
   this->web_try_count_++;
-  config.max_uri_handlers = 12;
+  config.max_uri_handlers = 12 + this->extra_routes_.size();
   config.max_open_sockets = 3;
   config.lru_purge_enable = true;
   config.stack_size = 8192;
@@ -1259,6 +1259,14 @@ void OlsenWakeCapture::start_web_() {
     u.method = r.method;
     u.handler = r.handler;
     u.user_ctx = this;
+    httpd_register_uri_handler(this->server_, &u);
+  }
+  for (const auto &r : this->extra_routes_) {
+    httpd_uri_t u = {};
+    u.uri = r.uri;
+    u.method = HTTP_GET;
+    u.handler = r.handler;
+    u.user_ctx = r.ctx;
     httpd_register_uri_handler(this->server_, &u);
   }
   ESP_LOGI(TAG, "Training web page on port %u", this->web_port_);

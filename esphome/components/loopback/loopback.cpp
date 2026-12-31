@@ -16,6 +16,8 @@ static constexpr int64_t BLOCK_US = 10000;
 static constexpr int64_t CALLBACK_MARGIN_US = 30000;
 // History kept beyond the output's backlog. Covers the rendering delay.
 static constexpr uint32_t HISTORY_MARGIN_MS = 100;
+// OLSEN: nothing written and nothing played for this long: the output is empty, whatever the counts say.
+static constexpr uint32_t STALL_MS = 1000;
 // On the core of the wake word inference task, both tasks compete and reference blocks get lost when playback starts.
 // Set `task_core: 0` on micro_wake_word to keep them apart.
 static constexpr BaseType_t MICROPHONE_TASK_CORE = portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY;
@@ -75,7 +77,7 @@ void LoopbackSpeaker::apply_stream_() {
   if (this->output_->get_audio_stream_info() != this->audio_stream_info_)
     this->output_->set_audio_stream_info(this->audio_stream_info_);
   // A forced stop may discard committed frames without reporting them as played.
-  this->played_ = this->committed_;
+  this->ledger_.played = this->ledger_.committed;
   this->width_ = this->audio_stream_info_.samples_to_bytes(1);
   this->channels_ = this->audio_stream_info_.get_channels();
   this->rate_matches_ = this->audio_stream_info_.get_sample_rate() == this->rate_ && this->channels_ >= 1 &&
@@ -98,10 +100,23 @@ size_t LoopbackSpeaker::stage_(const uint8_t *data, size_t length) {
     return length;
   // The output can report frames as played before play() returns, so the history must already
   // hold them. Only write what fits without overwriting history that is not yet rendered.
-  const int32_t lead = std::max<int32_t>(0, static_cast<int32_t>(this->committed_ - this->played_));
+  // OLSEN: a wrong report from the output must never block sound. Out of bounds, or full while nothing has played for
+  // OLSEN: a second: start again from what was written.
+  const uint32_t now = millis();
+  const uint32_t margin = this->audio_stream_info_.ms_to_bytes(HISTORY_MARGIN_MS);
+  this->ledger_.heal(RING_SIZE);
+  if (this->ledger_.used(margin) >= RING_SIZE && now - this->last_progress_ms_ > STALL_MS &&
+      !this->output_->get_pause_state()) {
+    this->ledger_.resync();
+  }
   // sync_stream_() applied this stream info, so it matches width_ and channels_.
-  const uint32_t used = static_cast<uint32_t>(lead) + this->audio_stream_info_.ms_to_bytes(HISTORY_MARGIN_MS);
+  const uint32_t used = this->ledger_.used(margin);
   const size_t room = used < RING_SIZE ? RING_SIZE - used : 0;
+  if (room > 0) {
+    this->blocked_since_ms_ = 0;
+  } else if (this->blocked_since_ms_ == 0) {
+    this->blocked_since_ms_ = now ? now : 1;
+  }
   if (length > room) {
     length = room;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
@@ -110,7 +125,7 @@ size_t LoopbackSpeaker::stage_(const uint8_t *data, size_t length) {
   }
   // Bytes past committed_ are not rendered until play() commits them, and a retried suffix
   // overwrites what the output did not accept.
-  const size_t pos = this->committed_ % RING_SIZE;
+  const size_t pos = this->ledger_.committed % RING_SIZE;
   const size_t head = std::min<size_t>(length, RING_SIZE - pos);
   memcpy(this->ring_.get() + pos, data, head);
   memcpy(this->ring_.get(), data + head, length - head);
@@ -135,13 +150,14 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
     return 0;
   }
   // Keep byte offsets even for partial frames. A retried suffix enters the history only once.
-  this->committed_ += accepted;
+  this->ledger_.committed += accepted;
+  this->last_progress_ms_ = millis();  // OLSEN
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   this->last_write_ms_ = millis();
   this->report_pending_ = true;
   if (accepted < length)
     ++this->partial_writes_;
-  const int32_t lead = this->committed_ - this->played_;
+  const int32_t lead = this->ledger_.committed - this->ledger_.played;
   if (lead > 0)
     this->max_lead_ = std::max(this->max_lead_, uint32_t(lead));
 #endif
@@ -151,8 +167,10 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
 void LoopbackSpeaker::on_played_(uint32_t frames, int64_t end_us) {
   LockGuard lock(this->mutex_);
   // I2S recovery and router switches credit dropped frames through the same callback as audible frames.
-  Played event{end_us, this->played_, frames, this->width_, this->channels_, this->audible_.load() != 0};
-  this->played_ += frames * this->width_ * this->channels_;
+  Played event{end_us, this->ledger_.played, frames, this->width_, this->channels_, this->audible_.load() != 0};
+  this->ledger_.played += frames * this->width_ * this->channels_;
+  this->last_progress_ms_ = millis();  // OLSEN
+  this->ledger_.heal(RING_SIZE);       // OLSEN
   if (frames && this->rate_matches_ && this->played_queue_ && xQueueSend(this->played_queue_, &event, 0) != pdTRUE)
     ++this->lost_;
 }
@@ -185,9 +203,43 @@ void LoopbackSpeaker::loop() {
     }
   }
 #endif
-  if (auto lost = this->lost_.exchange(0)) {
-    ESP_LOGW(TAG, "Missed %" PRIu32 " playback reference blocks", lost);
+  // OLSEN: once idle, clear a small leftover (audio dropped by a stop) so it cannot add up over days.
+  uint32_t resyncs;
+  {
+    LockGuard lock(this->mutex_);
+    const int32_t lead = this->ledger_.lead();
+    if (lead != 0 && millis() - this->last_progress_ms_ > STALL_MS && !this->output_->has_buffered_data() &&
+        !this->output_->get_pause_state()) {
+      ESP_LOGD(TAG, "Output is empty with %" PRId32 " bytes open; counts cleared", lead);
+      this->ledger_.played = this->ledger_.committed;
+    }
+    resyncs = this->ledger_.resyncs;
   }
+  if (resyncs != this->reported_resyncs_) {
+    ESP_LOGE(TAG, "Playback counts were wrong and were reset (%" PRIu32 " times since the restart)", resyncs);
+    this->reported_resyncs_ = resyncs;
+  }
+  // OLSEN: one line a second at most; the flood of these filled the log.
+  if (millis() - this->last_lost_log_ms_ >= 1000) {
+    if (auto lost = this->lost_.exchange(0)) {
+      this->last_lost_log_ms_ = millis();
+      this->lost_total_ += lost;
+      ESP_LOGW(TAG, "Missed %" PRIu32 " playback reference blocks", lost);
+    }
+  }
+}
+
+LoopbackStats LoopbackSpeaker::get_stats() {
+  LockGuard lock(this->mutex_);
+  return {this->ledger_.committed,
+          this->ledger_.played,
+          this->ledger_.lead(),
+          this->ledger_.resyncs,
+          this->lost_total_,
+          this->blocked_since_ms_ ? millis() - this->blocked_since_ms_ : 0,
+          this->restart_pending_.load() != 0,
+          this->output_->is_running(),
+          this->output_->is_stopped()};
 }
 
 void LoopbackSpeaker::microphone_task(void *arg) {
@@ -226,7 +278,7 @@ void LoopbackSpeaker::render_(int16_t *mono, int count, int64_t start_us) {
       const uint32_t stride = event.channels * event.width;
       uint32_t offset = event.offset + (first - begin) * stride;
       LockGuard lock(this->mutex_);
-      const uint32_t available = this->committed_ - offset;
+      const uint32_t available = this->ledger_.committed - offset;
       if (available <= RING_SIZE && available >= (last - first) * stride) {
         for (int i = first; i < last; ++i) {
           int32_t sum = 0;

@@ -1,4 +1,5 @@
 #include "i2s_audio_speaker.h"
+#include "played_frames.h"  // OLSEN
 
 #ifdef USE_ESP32
 
@@ -357,7 +358,7 @@ void I2SAudioSpeaker::speaker_task(void *params) {
 
     bool stop_gracefully = false;
     uint32_t last_data_received_time = millis();
-    uint32_t frames_written = 0;  // Track frames written for audio_output_callback_
+    PlayedFrames written;  // OLSEN: real frames per DMA buffer, for audio_output_callback_
     const uint32_t frames_per_dma_buffer = audio_stream_info.bytes_to_frames(dma_buffer_size_bytes / expand_factor);
 
     this_speaker->last_dma_write_ = 0;
@@ -406,6 +407,9 @@ void I2SAudioSpeaker::speaker_task(void *params) {
           }
         }
         this_speaker->last_dma_write_ = esp_timer_get_time();
+        // OLSEN: these buffers are silence, and their sent events come first
+        for (uint32_t i = 0; i < dma_buffers_count; ++i)
+          written.push(0);
       }
 
       size_t bytes_read = 0;
@@ -459,6 +463,8 @@ void I2SAudioSpeaker::speaker_task(void *params) {
         last_data_received_time = millis();
       }
 
+      uint32_t real_frames_left = audio_stream_info.bytes_to_frames(bytes_read);  // OLSEN
+
       // Write the audio data to a single DMA buffer at a time,
       // limits the required size of the scaling buffer to the size of one DMA buffer
       for (uint32_t i = 0; i < dma_buffers_count; ++i) {
@@ -485,24 +491,30 @@ void I2SAudioSpeaker::speaker_task(void *params) {
           xEventGroupSetBits(this_speaker->event_group_, SpeakerEventGroupBits::ERR_ESP_INVALID_SIZE);
         }
 
-        // Track frames written for audio_output_callback_ (add after each DMA buffer write)
-        frames_written += audio_stream_info.bytes_to_frames(bytes_written);
+        // OLSEN: audio is packed at the front, the rest is silence. A short write dropped its frames; they still count
+        // OLSEN: as played, or whoever waits for them would never finish.
+        const uint32_t real_frames = std::min(real_frames_left, frames_per_dma_buffer);
+        real_frames_left -= real_frames;
+        written.push(real_frames);
       }
 
       // Process timestamp events and update last_dma_write_
       int64_t write_timestamp = esp_timer_get_time();
       // Process timestamp events from I2S on_sent callback
       while (xQueueReceive(this_speaker->i2s_sent_time_queue_, &write_timestamp, 0)) {
-        // For each timestamp event, calculate frames sent and call audio_output_callback_
-        uint32_t frames_sent = frames_per_dma_buffer;
-        if (frames_per_dma_buffer > frames_written) {
-          // DMA underflow - sent zeros for some frames
-          frames_sent = frames_written;
-        }
-        frames_written -= frames_sent;
+        // OLSEN: report only real frames, at the moment they ended: before the silence that fills their buffer
+        const uint32_t frames_sent = written.pop();
         if (frames_sent > 0) {
-          this_speaker->audio_output_callback_(frames_sent, write_timestamp);
+          const uint32_t silence = frames_per_dma_buffer > frames_sent ? frames_per_dma_buffer - frames_sent : 0;
+          this_speaker->audio_output_callback_(frames_sent,
+                                               write_timestamp - audio_stream_info.frames_to_microseconds(silence));
         }
+      }
+      // OLSEN: more buffers open than the driver has means a sent event was dropped. Those buffers have played.
+      while (written.in_flight() > dma_buffers_count) {
+        const uint32_t frames_sent = written.pop();
+        if (frames_sent > 0)
+          this_speaker->audio_output_callback_(frames_sent, esp_timer_get_time());
       }
 
       // No data received
