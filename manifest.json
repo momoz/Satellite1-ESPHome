@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.30-3",
+  "version": "moDev-2026.12.31-1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.30-3.ota.bin",
-        "md5": "5e829e6996c99901e1e41d480dcc4d6d",
-        "sha256": "ebe98b95f7bb3cd2d9a586418af16cc309d23613675a9dd731e8e7adab801f9c",
-        "summary": "The speaker no longer stops itself when it says 'stop'. More free memory, and memory sensors in Home Assistant.",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.31-1.ota.bin",
+        "md5": "a799988228fadc3ebeb3ba91b49b142a",
+        "sha256": "4a426a97188b54826fd23b73566e1f086c7c9c14b05cdeec15bfe754c40e695f",
+        "summary": "Fixes replies that stayed silent, uses less memory, and records problems for troubleshooting.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
