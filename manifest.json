@@ -1,14 +1,14 @@
 {
   "name": "Olsen Satellite1 firmware (momoz fork)",
-  "version": "moDev-2026.12.31-1",
+  "version": "moDev-2026.12.31-2",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "firmware/sat1-olsen-training-moDev-2026.12.31-1.ota.bin",
-        "md5": "a799988228fadc3ebeb3ba91b49b142a",
-        "sha256": "4a426a97188b54826fd23b73566e1f086c7c9c14b05cdeec15bfe754c40e695f",
-        "summary": "Fixes replies that stayed silent, uses less memory, and records problems for troubleshooting.",
+        "path": "firmware/sat1-olsen-training-moDev-2026.12.31-2.ota.bin",
+        "md5": "aa298be40c930bdf17a152679c696901",
+        "sha256": "2a4b8638ce2297672b739fe77b8fa6c17772c21fabf3f3ca9e3fea85f0bdadc4",
+        "summary": "Keeps about 45 kB more memory free while starting up, and reports the lowest memory correctly.",
         "release_url": "https://github.com/momoz/Satellite1-ESPHome/tree/olsen/integration"
       }
     }
