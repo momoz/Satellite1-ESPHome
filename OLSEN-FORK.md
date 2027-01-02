@@ -109,7 +109,7 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - Everything else is unchanged: Olsen model and cutoffs, radar, wake beep, Follow-up Listening, Training Mode, stop-word state machine.
 
 
-## moDev-2027.1.1-2 (2027-01-01, built from 3efb129, flashed on all five about 11:40 PM ET, feed published)
+## moDev-2027.1.1-2 (2027-01-01, built from 3efb129, flashed on all five 11:25 to 11:31 PM ET, feed published)
 
 - **Silent replies, second cause.** Office (8:21 PM) and kitchen (10:35 PM) logged "Failed to allocate ring buffer": a reply asked for 250 kB of PSRAM in one piece and there was none. Separate from the 12.31-1 fault.
 - **Root cause was ours:** the wake clip recorder kept its last 6 clips (96 kB each, 576 kB) after the Trainer had them. Sent clips are now freed 30 s after capture (Home Assistant's verdict can relabel one for up to 8 s). Clips that have not been sent still stay, at most 6. The page on port 8088 therefore lists only recent or unsent clips.
@@ -117,7 +117,8 @@ Fixes the master bedroom Sat1 cutting off its own replies after 12.6-1 (replies 
 - **Flight recorder:** `psram_largest` (largest free piece of PSRAM) in every reading, in /api/diag and in `sat1-diag status`.
 - **Office test:** an announcement during Music Assistant playback and one after it stopped both played; PSRAM 760 kB free or more, largest piece 688 kB or more.
 - 2027.1.1-1 was on Office only for a few minutes and reserved the buffer twice. Do not use it.
-- **Not checked at flash time:** the freeing of a real sent clip (needs a wake).
+- **Real wake, Master Bedroom, 2 min after its install:** reply played in full, clip sent and then freed (`clips_stored` back to 0).
+- **Open: Game Room crashed during its first start on this build** and rolled back to 12.31-2 by itself; the second install started cleanly. "Unhandled debug exception", core 1, pc 0x4037B911 = `_xt_lowint1` (interrupt entry), which fits the end-of-stack guard (`CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK`): a task's stack nearly full when an interrupt came in. Task unknown (no coredump partition). Not shown to come from this change; the other four started cleanly. Office, Kitchen and Master Bedroom logged "Bootloader too old for OTA rollback", so they have no automatic way back.
 - OTA sha256 `e6b79fb098845ed7e03c3fea5b5f4678960f1df675dc0803573cb203e6e9a55f` (`~/sat1-flash/sat1-olsen-training-moDev-2027.1.1-2-3efb129.ota.bin`, with its .elf). Rollback: 12.31-2.
 
 ## moDev-2026.12.31-2 (2026-12-31, built from e4f4ec1, flashed on office 2:39 PM and the other four 3:20 PM ET, feed published)
