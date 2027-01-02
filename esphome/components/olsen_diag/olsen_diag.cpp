@@ -84,14 +84,15 @@ void OlsenDiag::sample_(const char *why) {
   heap_caps_get_info(&heap, INTERNAL);
   int rssi = 0;
   esp_wifi_sta_get_rssi(&rssi);
-  char line[300];
+  char line[340];
   const int n = snprintf(line, sizeof(line),
-                         "[S] %s free=%u largest=%u lowest=%u blocks=%u psram=%u rssi=%d written=%" PRIu32
+                         "[S] %s free=%u largest=%u lowest=%u blocks=%u psram=%u psram_largest=%u rssi=%d written=%" PRIu32
                          " played=%" PRIu32 " open=%" PRId32 " resets=%" PRIu32 " missed=%" PRIu32 " blocked_ms=%" PRIu32
                          " run=%d stop=%d restart=%d speaking=%d",
                          why, (unsigned) heap.total_free_bytes, (unsigned) heap.largest_free_block,
                          (unsigned) std::min(this->lowest_, heap.total_free_bytes), (unsigned) heap.allocated_blocks,
-                         (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM), rssi, s.committed, s.played, s.lead,
+                         (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                         (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), rssi, s.committed, s.played, s.lead,
                          s.resyncs, s.lost_total, s.blocked_ms, s.output_running, s.output_stopped, s.restart_pending,
                          this->speaking_);
   if (n > 0)
@@ -197,10 +198,11 @@ esp_err_t OlsenDiag::handle_state_(httpd_req_t *req) {
   const int n = snprintf(
       json, sizeof(json),
       "{\"boot\":%" PRIu32 ",\"uptime_ms\":%" PRIu64 ",\"millis\":%" PRIu32 ",\"head\":%" PRIu64
-      ",\"problems\":%" PRIu32 ",\"free\":%u,\"largest\":%u,\"lowest\":%u,\"written\":%" PRIu32 ",\"played\":%" PRIu32
+      ",\"problems\":%" PRIu32 ",\"free\":%u,\"largest\":%u,\"lowest\":%u,\"psram\":%u,\"psram_largest\":%u,\"written\":%" PRIu32 ",\"played\":%" PRIu32
       ",\"open\":%" PRId32 ",\"resets\":%" PRIu32 ",\"missed\":%" PRIu32 ",\"blocked_ms\":%" PRIu32 "}",
       self->boot_id_, millis_64(), millis(), head, self->problems_, (unsigned) heap_caps_get_free_size(INTERNAL),
       (unsigned) heap_caps_get_largest_free_block(INTERNAL), (unsigned) std::min(self->lowest_, heap_caps_get_free_size(INTERNAL)),
+      (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
       s.committed, s.played, s.lead, s.resyncs, s.lost_total, s.blocked_ms);
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, json, n);

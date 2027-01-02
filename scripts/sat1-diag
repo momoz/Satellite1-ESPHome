@@ -93,7 +93,8 @@ def status(room):
     except Exception as e:
         return f"{room:15} no answer: {e}"
     return (f"{room:15} up {d['uptime_ms'] / 3.6e6:6.1f} h  problems {d['problems']}  free {d['free'] // 1000} kB  "
-            f"lowest {d['lowest'] / 1000:.1f} kB  open {d['open']} bytes  resets {d['resets']}  "
+            f"lowest {d['lowest'] / 1000:.1f} kB  "
+            f"PSRAM {d.get('psram', 0) // 1000} kB, largest piece {d.get('psram_largest', 0) // 1000} kB  open {d['open']} bytes  resets {d['resets']}  "
             f"missed {d['missed']}  blocked {d['blocked_ms']} ms")
 
 

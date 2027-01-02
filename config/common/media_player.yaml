@@ -104,6 +104,9 @@ media_source:
   - platform: audio_http
     id: http_announcement_source
     buffer_size: 250000
+    # OLSEN: reserved at boot and never given back (esphome/components/audio_http). Without this each reply needs
+    # 250 kB of PSRAM in one piece, which is often gone once music has played: the reply is then silent.
+    persistent_ring_buffer: true
   - platform: audio_http
     id: http_media_source
     buffer_size: 500000
