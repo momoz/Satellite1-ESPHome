@@ -168,6 +168,8 @@ class OlsenWakeCapture : public Component {
     return label == LABEL_POSITIVE || label == LABEL_SESSION_FALSE_WAKE;
   }
   void free_clip_(Clip &clip);
+  /// Upload task: gives back the memory of clips the trainer has (about 96 kB each).
+  void free_sent_clips_();
   std::string trainer_base_() const;
   static std::string trainer_base_of_(const std::string &url);
   std::string upload_url_() const;

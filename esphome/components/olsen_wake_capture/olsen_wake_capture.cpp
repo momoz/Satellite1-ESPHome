@@ -704,9 +704,25 @@ void OlsenWakeCapture::start_upload_task_() {
     xTaskCreate(OlsenWakeCapture::upload_task_trampoline_, "olsen_upload", 8192, this, 3, &this->upload_task_);
 }
 
+// Six sent clips used to stay until newer ones replaced them: 576 kB of PSRAM, too little left for a spoken reply.
+// The wait leaves room for Home Assistant's verdict, which can relabel a sent clip for up to 8 seconds.
+static constexpr uint32_t KEEP_SENT_MS = 30000;
+
+void OlsenWakeCapture::free_sent_clips_() {
+  if (this->clip_mutex_ != nullptr)
+    xSemaphoreTake(this->clip_mutex_, portMAX_DELAY);
+  for (auto &c : this->clips_) {
+    if (c.used && c.uploaded && !c.uploading && millis() - c.captured_ms > KEEP_SENT_MS)
+      this->free_clip_(c);
+  }
+  if (this->clip_mutex_ != nullptr)
+    xSemaphoreGive(this->clip_mutex_);
+}
+
 void OlsenWakeCapture::upload_loop_() {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000));
+    this->free_sent_clips_();
     if (this->stop_session_requested_.exchange(false))
       this->post_stop_session_();
     this->poll_session_();

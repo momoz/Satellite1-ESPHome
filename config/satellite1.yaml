@@ -94,8 +94,6 @@ external_components:
       type: local
       path: ../esphome/components
     components:
-      # OLSEN: from ESPHome 2026.12.3, plus reserving a persistent ring buffer at boot (see OLSEN markers).
-      - audio_http
       - crash_report
       - extram_bss
       - fusb302b
